@@ -54,6 +54,25 @@ pub fn select(db: &Connection, bank: i64) -> Result<()> {
     Ok(())
 }
 
+fn bank_title(title: &str) -> Result<&str> {
+    let title = title.trim();
+    if !(1..=60).contains(&title.chars().count()) {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(title)
+}
+
+pub fn rename(db: &Connection, bank: i64, title: &str, new_title: &str) -> Result<()> {
+    if db.execute(
+        "UPDATE banks SET title=?3 WHERE id=?1 AND title=?2",
+        params![bank, title, bank_title(new_title)?],
+    )? != 1
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(())
+}
+
 pub fn remove(db: &mut Connection, bank: i64, title: &str) -> Result<()> {
     let tx = db.transaction()?;
     tx.execute("DELETE FROM rounds WHERE bank=?1", [bank])?;
@@ -100,8 +119,8 @@ pub fn valid_choice(kind: &str, n: usize, value: i64) -> bool {
 }
 
 pub fn import(db: &mut Connection, title: &str, rows: &[Question]) -> Result<()> {
-    let title = title.trim();
-    if !(1..=60).contains(&title.chars().count()) || !(1..=10000).contains(&rows.len()) {
+    let title = bank_title(title)?;
+    if !(1..=10000).contains(&rows.len()) {
         return Err(rusqlite::Error::InvalidQuery);
     }
     let tx = db.transaction()?;

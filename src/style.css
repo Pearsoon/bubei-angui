@@ -229,13 +229,16 @@ header .textlink { margin-left:auto }
 .pick { width:100%; display:grid; text-align:left; grid-template-columns:minmax(0,1fr) auto; gap:.65rem; padding:1.1rem }
 .pick strong { font-size:1.1rem }
 .pick span,.pick progress { grid-column:1/-1 }
-.pick small,.counts { display:flex; align-items:center; gap:.3rem }
+.pick small,.counts span { display:flex; align-items:center; gap:.3rem }
 .pick small { color:var(--blue); font-weight:600 }
-.pick svg,.delete svg { width:1.05rem; height:1.05rem }
+.bank-item svg { width:1.05rem; height:1.05rem }
 .pick span { color:#56617c; font-size:.85rem }
-.counts { padding-top:.35rem }
-.counts svg+svg { margin-left:1rem }
-.delete { width:2.75rem; height:2.75rem; position:absolute; right:.4rem; bottom:.35rem; color:var(--muted) }
+.counts { display:flex; flex-wrap:wrap; gap:.35rem 1rem; padding:.35rem 5rem 0 0; white-space:nowrap }
+.rename,.delete { width:2.75rem; height:2.75rem; position:absolute; right:.4rem; bottom:.35rem; color:var(--muted) }
+.rename { right:3.15rem }
+.rename:hover { color:var(--blue) }
+.rename-form div { margin:.4rem 0 1rem; gap:.5rem; justify-content:space-between }
+.rename-form .primary { width:100%; height:2.75rem; border-radius:.6rem; font-size:1rem }
 dialog { color:inherit; width:min(21rem,88%); border:0; border-radius:1rem; padding:1.35rem }
 dialog::backdrop { background:#17203d55 }
 dialog div { display:flex; justify-content:flex-end; margin-top:1.2rem; gap:1.5rem }
@@ -276,7 +279,7 @@ dialog button { min-height:2.5rem }
 .filebox svg { width:2rem; height:2rem; stroke-width:1.7 }
 .filebox b { min-width:0 }
 .importer h2,.importer label { display:block; margin:1.65rem 0 .6rem; font-size:1.05rem; font-weight:bold }
-.importer label input { margin-top:.65rem; width:100%; height:3rem; padding:0 .8rem; font-family:inherit; font-size:1rem; border:1px solid #d8deec; border-radius:.5rem; color:inherit; outline-color:var(--blue) }
+.importer label input,.rename-form input { margin-top:.65rem; width:100%; height:3rem; padding:0 .8rem; font-family:inherit; font-size:1rem; border:1px solid #d8deec; border-radius:.5rem; color:inherit; outline-color:var(--blue) }
 .example { padding:.85rem .5rem; background:#f3f5fb; border-radius:.5rem; margin:.9rem 0; text-align:center; font-size:.84rem }
 .importer .textlink { margin-top:.65rem }
 .privacy { display:flex; align-items:center; gap:.4rem; margin-top:1.5rem }

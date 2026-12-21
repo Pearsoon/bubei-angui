@@ -210,7 +210,7 @@ pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::banks::{import, overview, remove, select, Question};
+    use crate::banks::{import, overview, remove, rename, select, Question};
     use Action::*;
 
     fn sample() -> Question {
@@ -272,6 +272,32 @@ mod tests {
         assert_eq!(act(&mut db, 2, "ordered", Open)?.unwrap().choice, Some(3));
         remove(&mut db, 2, "题库 B")?;
         assert!(overview(&db)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn rename_preserves_selection_history_and_progress() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        migrate(&mut db)?;
+        import(&mut db, "题库 A", &[sample(), sample()])?;
+        let id = act(&mut db, 1, "ordered", Open)?.unwrap().id;
+        set_favorite(&db, 1, "ordered", id, true)?;
+        act(&mut db, 1, "ordered", Answer { id, choice: 0 })?;
+        act(&mut db, 1, "ordered", Jump { id, position: 2 })?;
+        import(&mut db, "题库 B", &[sample()])?;
+
+        assert!(rename(&db, 1, "题库 A", "  ").is_err());
+        assert!(rename(&db, 1, "题库 A", &"长".repeat(61)).is_err());
+        assert!(rename(&db, 1, "题库 A", "题库 b").is_err());
+        rename(&db, 1, "题库 A", "  安规复习  ")?;
+        assert!(rename(&db, 1, "题库 A", "过期修改").is_err());
+        rename(&db, 2, "题库 B", "题库 b")?;
+        let banks = overview(&db)?;
+        assert_eq!((banks[0].id, banks[0].title.as_str()), (2, "题库 b"));
+        let a = &banks[1];
+        assert_eq!((a.id, a.title.as_str()), (1, "安规复习"));
+        assert_eq!((a.done, a.wrong, a.favorites, a.resume), (1, 1, 1, true));
+        assert_eq!(act(&mut db, 1, "ordered", Open)?.unwrap().position, 2);
         Ok(())
     }
 
