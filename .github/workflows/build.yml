@@ -1,0 +1,69 @@
+name: Build
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+            files: |
+              release/*-setup.exe
+              release/*.zip
+          - os: macos-latest
+            name: macos
+            files: src-tauri/target/release/bundle/dmg/*.dmg
+          - os: ubuntu-latest
+            name: android-arm64-test
+            files: release/*.apk
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: rustup default stable
+      - if: runner.os == 'Windows'
+        run: |
+          npm run win
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/portable.ps1
+      - if: runner.os == 'macOS'
+        run: npm run mac
+      - if: runner.os == 'Linux'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - if: runner.os == 'Linux'
+        env:
+          TEST_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          if [[ -n "$TEST_KEYSTORE" ]]; then
+            mkdir -p .tools/android
+            printf '%s' "$TEST_KEYSTORE" | base64 --decode > .tools/android/debug.keystore
+          fi
+          unset TEST_KEYSTORE
+          rustup target add aarch64-linux-android
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          npm run apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 14
