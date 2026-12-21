@@ -29,13 +29,11 @@ const filters = computed(() => [
   { name: '答错', count: stats.value.answered - stats.value.correct },
   { name: '未答', count: stats.value.total - stats.value.answered },
 ])
-const unfiltered = computed(() => active.value === '全部' && kind.value === kinds[0])
 const filtered = computed(() => active.value === '全部' ? byKind.value :
   byKind.value.filter(item => item.status === active.value))
 
 // Keep the full scroll height, but mount only the visible rows and a small buffer.
 const viewport = ref<HTMLElement>()
-const panelTop = ref<string>()
 const columns = 5
 const rowRem = 3.25
 const rows = (count: number) => Math.ceil(count / columns)
@@ -55,11 +53,6 @@ function locate() {
   scroll()
 }
 async function filter(name: string, byType = false) {
-  // Keep the tabs under the pointer when a short list shrinks the panel.
-  if (unfiltered.value) {
-    const panel = viewport.value?.closest('dialog')
-    if (panel) panelTop.value = panel.getBoundingClientRect().top + 'px'
-  }
   if (byType) kind.value = kind.value === name ? kinds[0] : name
   else active.value = active.value === name ? '全部' : name
   first.value = 0
@@ -68,7 +61,6 @@ async function filter(name: string, byType = false) {
 }
 function resize() {
   // Both rem row height and the dialog's available space can change.
-  panelTop.value = undefined
   nextTick(locate)
 }
 watch(scale, resize)
@@ -80,8 +72,7 @@ onUnmounted(() => window.removeEventListener('resize', resize))
 </script>
 
 <template>
-  <AppDialog class="answer-sheet" heading="答题卡" @close="$emit('close')"
-    :style="{ marginTop: unfiltered ? undefined : panelTop }">
+  <AppDialog class="answer-sheet" heading="答题卡" @close="$emit('close')">
     <section class="kinds" aria-label="筛选题型">
       <button v-for="name in kinds" :key="name" :aria-pressed="kind === name"
         @click="filter(name, true)">{{ name }}</button>
@@ -98,7 +89,7 @@ onUnmounted(() => window.removeEventListener('resize', resize))
       </button>
     </section>
     <section ref="viewport" class="scroll" tabindex="0" aria-label="按题号选题" @scroll="scroll"
-      :style="{ height: rows(filtered.length) * rowRem + 'rem' }">
+      :style="{ height: rows(states.length) * rowRem + 'rem' }">
       <section v-if="filtered.length" class="grid" :style="{
         height: rows(filtered.length) * rowRem + 'rem',
         paddingTop: first * rowRem + 'rem',
@@ -123,11 +114,13 @@ onUnmounted(() => window.removeEventListener('resize', resize))
 }
 .kinds button { min-height:2.3rem; font-size:.86rem; color:var(--muted); border-radius:.35rem }
 .kinds button[aria-pressed=true] { color:var(--blue); font-weight:600; background:white; box-shadow:0 1px 3px #182e6814 }
-.summary,.filters { flex:none; display:flex; align-items:center; justify-content:space-between }
-.summary { margin:.25rem 0 .55rem }
+.summary { flex:none; display:flex; align-items:center; justify-content:space-between; margin:.25rem 0 .55rem }
 .summary b { color:var(--blue); font-size:1.1rem; margin-left:.2rem }
 progress { flex:none }
-.filters { margin:.55rem 0 .7rem; border-bottom:1px solid var(--line) }
+.filters {
+  flex:none; display:grid; grid-template-columns:.7fr repeat(3,1fr);
+  margin:.55rem 0 .7rem; border-bottom:1px solid var(--line);
+}
 .filters button { position:relative; min-width:2.75rem; height:2.8rem; font-size:.85rem; color:var(--muted) }
 .filters b { margin-left:.26rem; color:var(--ink,inherit); font-weight:600 }
 .filters button[aria-pressed=true] { color:var(--blue); font-weight:600 }
@@ -141,7 +134,7 @@ progress { flex:none }
   margin:0; max-height:26rem; min-height:3.25rem; overflow:auto; overscroll-behavior:contain;
   overflow-anchor:none; scrollbar-width:thin; scrollbar-color:#d5dbeb transparent;
 }
-.scroll p { text-align:center; padding:.75rem 0 }
+.scroll p { display:grid; place-items:center; height:100% }
 .grid { display:grid; column-gap:.55rem; margin:0; align-items:center; align-content:start }
 .grid button {
   height:2.75rem; border-radius:.375rem; background:var(--tint,#f2f4f9); color:var(--ink,#53617c);

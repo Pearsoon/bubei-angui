@@ -67,10 +67,10 @@ function reset() {
   notice.value=failure.value=filename.value=''
   showColumns.value=false
 }
-function show(which:typeof filter.value, p=0) {
+function show(which:typeof filter.value, p?:number) {
   filter.value=which
-  page.value=p
-  nextTick(()=>preview.value?.scrollIntoView({block:'start'}))
+  page.value=p ?? 0
+  if (p !== undefined) nextTick(()=>preview.value?.scrollIntoView({block:'start'}))
 }
 function changeGroup() {
   page.value=0
@@ -140,7 +140,7 @@ function openEditor(e:Entry) {
   edit.value={...d,kind:q?.kind || kindOf(d.kind),choices:[...(q?.choices || d.choices)],
     answer:q ? displayAnswer(q) : d.answer,problem:undefined}
   editError.value=''
-  dialog.value?.showModal()
+  nextTick(()=>dialog.value?.showModal())
 }
 function apply() {
   if (!edit.value) return
@@ -259,19 +259,21 @@ async function save() {
     <label v-if="issues.length && rows.length"><input v-model="skip" :disabled="busy" type="checkbox">跳过 {{issues.length}} 条待修正记录，只导入有效题目</label>
     <button class="primary" :disabled="!canSave" @click="save">{{busy ? '正在保存…' : '确认导入 '+rows.length+' 题'}}</button>
   </footer>
-  <dialog ref="dialog" class="edit-question">
+  <dialog ref="dialog" class="edit-question" aria-labelledby="edit-title" @close="edit=undefined">
     <form v-if="edit" @submit.prevent="apply">
-      <h2>修改题目</h2>
-      <small>{{edit.source}}</small>
-      <label>题型<select v-model="edit.kind">
-        <option value="">自动判断</option><option>单选题</option><option>多选题</option><option>判断题</option>
-      </select></label>
-      <label>题干<textarea v-model="edit.stem" rows="3"/></label>
-      <label>选项 · 每行一个，不用写字母
-        <textarea :value="edit.choices.join('\n')" rows="5" @input="edit.choices=($event.target as HTMLTextAreaElement).value.split('\n')" />
-      </label>
-      <label>答案<input v-model="edit.answer" placeholder="例如 B、AC 或 对"></label>
-      <label>解析<textarea v-model="edit.explanation" rows="2"/></label>
+      <h2 id="edit-title">修改题目</h2>
+      <section>
+        <small>{{edit.source}}</small>
+        <label>题型<select v-model="edit.kind">
+          <option value="">自动判断</option><option>单选题</option><option>多选题</option><option>判断题</option>
+        </select></label>
+        <label>题干<textarea v-model="edit.stem" rows="3"/></label>
+        <label>选项 · 每行一个，不用写字母
+          <textarea :value="edit.choices.join('\n')" rows="5" @input="edit.choices=($event.target as HTMLTextAreaElement).value.split('\n')" />
+        </label>
+        <label>答案<input v-model="edit.answer" placeholder="例如 B、AC 或 对"></label>
+        <label>解析<textarea v-model="edit.explanation" rows="2"/></label>
+      </section>
       <p v-if="editError" class="problem" role="alert">{{editError}}</p>
       <div><button type="button" @click="dialog?.close()">取消</button><button type="submit" class="key">保存修改</button></div>
     </form>

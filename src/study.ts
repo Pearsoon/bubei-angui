@@ -59,7 +59,7 @@ export function toggleAutoNext() {
 export async function resize(percent = Number(setting('scale'))) {
   try {
     percent = Number.isSafeInteger(percent) && percent > 0 ? Math.min(150, percent) : 100
-    scale.value = await invoke<number | null>('window_scale', { percent })
+    scale.value = await invoke<number | null>('window_scale', { percent, initial: scale.value === null })
     if (scale.value) {
       save('scale', scale.value)
       document.documentElement.style.fontSize = (16 * scale.value / 100) + 'px'

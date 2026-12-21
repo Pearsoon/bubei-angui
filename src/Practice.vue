@@ -134,7 +134,8 @@ onMounted(() => send({ type: 'open' }))
       </aside>
     </main>
     <footer>
-      <button v-if="card.position > 1" :aria-disabled="busy" @click="jump(card.position - 1)"><ChevronLeft/>上一题</button>
+      <button v-if="card.total > 1" :disabled="card.position === 1" :aria-disabled="busy || card.position === 1"
+        @click="jump(card.position - 1)"><ChevronLeft/>上一题</button>
       <button v-if="multi && card.choice === null" class="primary" :disabled="!selected" :aria-busy="busy"
         @click="send({type:'answer',id:card.id,choice:selected})">提交答案</button>
       <button v-else class="primary" :disabled="card.choice === null" :aria-busy="busy" @click="advance">

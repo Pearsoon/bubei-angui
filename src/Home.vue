@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
@@ -20,6 +20,11 @@ const dialog = ref<HTMLDialogElement>()
 const settings = ref(false)
 const delayText = computed(() => autoNextDelay.value === 0 ? '立即' : autoNextDelay.value.toFixed(1) + ' 秒')
 const failed = ref(false)
+async function confirmRemoval(bank:Summary) {
+  removing.value=bank
+  await nextTick()
+  dialog.value?.showModal()
+}
 async function select(bank:number) {
   if (working.value) return
   working.value = true
@@ -48,7 +53,7 @@ const shortcuts = [
   { mode: 'favorites', icon: Bookmark, title: '收藏夹' },
 ] as const
 async function load() {
-  loading.value = true
+  loading.value = !banks.value.length
   try { banks.value = await invoke<Summary[]>('overview'); failed.value = false }
   catch { failed.value = true; error.value = isTauri() ? '题库读取失败' : '请从桌面或手机应用打开本地题库' }
   finally { loading.value = false }
@@ -114,7 +119,8 @@ onMounted(load)
             <progress :value="b.done" :max="b.total" aria-label="已练进度"/>
             <span class="counts"><CircleX class="wrong"/>错题 {{b.wrong}}<Bookmark class="favorites"/>收藏 {{b.favorites}}</span>
           </button>
-          <button class="delete" :aria-label="'删除题库 '+b.title" @click="removing=b;dialog?.showModal()"><Trash2/></button>
+          <button class="delete" :disabled="working" :aria-label="'删除题库 '+b.title"
+            @click="confirmRemoval(b)"><Trash2/></button>
         </article>
       </template>
       <dialog ref="dialog" aria-labelledby="delete-title">
@@ -131,12 +137,15 @@ onMounted(load)
         <button class="row" role="switch" :aria-checked="autoNext" @click="toggleAutoNext">
           答对后自动下一题<span aria-hidden="true"></span>
         </button>
-        <label v-if="autoNext" class="delay">
-          跳转时间<strong aria-hidden="true">{{ delayText }}</strong>
-          <input v-model.number="autoNextDelay" type="range" min="0" :max="maxDelay" step="0.1"
-            :aria-valuetext="delayText" :style="{ '--fill': autoNextDelay / maxDelay * 100 + '%' }">
-          <small aria-hidden="true"><span v-for="n in maxDelay + 1" :key="n">{{ n - 1 }} 秒</span></small>
-        </label>
+        <section class="advance-detail">
+          <label v-if="autoNext" class="delay">
+            跳转时间<strong aria-hidden="true">{{ delayText }}</strong>
+            <input v-model.number="autoNextDelay" type="range" min="0" :max="maxDelay" step="0.1"
+              :aria-valuetext="delayText" :style="{ '--fill': autoNextDelay / maxDelay * 100 + '%' }">
+            <small aria-hidden="true"><span v-for="n in maxDelay + 1" :key="n">{{ n - 1 }} 秒</span></small>
+          </label>
+          <p v-else><img src="/focus.svg" alt="">点击「下一题」手动切换</p>
+        </section>
       </AppDialog>
       <div class="identity">
         <img src="/wink.svg" alt="">
