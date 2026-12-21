@@ -4,9 +4,10 @@ import { useRouter } from 'vue-router'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
-  ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check, X,
+  ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check,
 } from '@lucide/vue'
 import { autoNext, autoNextDelay, error, maxDelay, resize, scale, toggleAutoNext, type Summary } from './study'
+import AppDialog from './AppDialog.vue'
 import StudyNumbers from './StudyNumbers.vue'
 import { version } from '../package.json'
 
@@ -16,7 +17,7 @@ const stats = computed<Summary | undefined>(()=>banks.value[0])
 const working = ref(false)
 const removing = ref<Summary>()
 const dialog = ref<HTMLDialogElement>()
-const settings = ref<HTMLDialogElement>()
+const settings = ref(false)
 const delayText = computed(() => autoNextDelay.value === 0 ? '立即' : autoNextDelay.value.toFixed(1) + ' 秒')
 const failed = ref(false)
 async function select(bank:number) {
@@ -124,13 +125,9 @@ onMounted(load)
     </template>
     <template v-else>
       <header>我的
-        <button class="settings-button" aria-label="设置" aria-haspopup="dialog" @click="settings?.showModal()"><Settings/></button>
+        <button class="settings-button" aria-label="设置" aria-haspopup="dialog" @click="settings = true"><Settings/></button>
       </header>
-      <dialog ref="settings" class="settings" aria-labelledby="settings-title">
-        <header>
-          <h2 id="settings-title">练习设置</h2>
-          <button aria-label="关闭设置" @click="settings?.close()"><X/></button>
-        </header>
+      <AppDialog v-if="settings" class="settings" heading="练习设置" @close="settings = false">
         <button class="row" role="switch" :aria-checked="autoNext" @click="toggleAutoNext">
           答对后自动下一题<span aria-hidden="true"></span>
         </button>
@@ -140,7 +137,7 @@ onMounted(load)
             :aria-valuetext="delayText" :style="{ '--fill': autoNextDelay / maxDelay * 100 + '%' }">
           <small aria-hidden="true"><span v-for="n in maxDelay + 1" :key="n">{{ n - 1 }} 秒</span></small>
         </label>
-      </dialog>
+      </AppDialog>
       <div class="identity">
         <img src="/wink.svg" alt="">
         <div><h1>不背安规</h1><p><ShieldCheck/>本地离线 · v{{version}}</p></div>
