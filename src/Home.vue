@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
@@ -12,6 +12,7 @@ import StudyNumbers from './StudyNumbers.vue'
 import { version } from '../package.json'
 
 const router = useRouter()
+const route = useRoute()
 const banks = ref<Summary[]>([])
 const stats = computed<Summary | undefined>(()=>banks.value[0])
 const working = ref(false)
@@ -19,7 +20,7 @@ const removing = ref<Summary>()
 const dialog = ref<HTMLDialogElement>()
 const settings = ref(false)
 const delayText = computed(() => autoNextDelay.value === 0 ? '立即' : autoNextDelay.value.toFixed(1) + ' 秒')
-const failed = ref(false)
+const loadError = ref('')
 async function confirmRemoval(bank:Summary) {
   removing.value=bank
   await nextTick()
@@ -30,6 +31,7 @@ async function select(bank:number) {
   working.value = true
   try {
     await invoke('select_bank',{bank})
+    await load()
     await router.replace('/')
   } catch { error.value = '无法切换题库，请重试' }
   finally { working.value = false }
@@ -52,18 +54,36 @@ const shortcuts = [
   { mode: 'wrong', icon: CircleX, title: '错题本' },
   { mode: 'favorites', icon: Bookmark, title: '收藏夹' },
 ] as const
+let loadedDay = ''
 async function load() {
-  loading.value = !banks.value.length
-  try { banks.value = await invoke<Summary[]>('overview'); failed.value = false }
-  catch { failed.value = true; error.value = isTauri() ? '题库读取失败' : '请从桌面或手机应用打开本地题库' }
-  finally { loading.value = false }
+  loading.value = !loadedDay || !!loadError.value
+  // Claim this day before awaiting SQLite so rapid tab switches share the refresh.
+  loadedDay = new Date().toDateString()
+  try {
+    banks.value = await invoke<Summary[]>('overview')
+    loadError.value = ''
+  } catch {
+    loadError.value = isTauri() ? '未能打开本地题库' : '请从桌面或手机应用打开本地题库'
+  } finally { loading.value = false }
 }
-onMounted(load)
+function refreshDay() {
+  if (!document.hidden && loadedDay && loadedDay !== new Date().toDateString() && !working.value) void load()
+}
+watch(() => route.name, () => {
+  settings.value = false
+  dialog.value?.close()
+  refreshDay()
+})
+onMounted(() => {
+  void load()
+  document.addEventListener('visibilitychange', refreshDay)
+})
+onUnmounted(() => document.removeEventListener('visibilitychange', refreshDay))
 </script>
 
 <template>
-  <main v-if="!loading && !failed" :class="String($route.name)">
-    <template v-if="$route.name === 'home'">
+  <template v-if="!loading && !loadError">
+    <main v-show="route.name === 'home'" class="home">
       <header class="brand">
         <img src="/mark.svg" alt="">不背安规
         <span><ShieldCheck />本地离线</span>
@@ -99,8 +119,8 @@ onMounted(load)
         <p>支持 Word、TXT、Excel 和 CSV<br>每套题库单独记录进度、错题和收藏</p>
         <RouterLink class="primary" to="/import"><FileUp/>导入题库</RouterLink>
       </div>
-    </template>
-    <template v-else-if="$route.name === 'banks'">
+    </main>
+    <main v-show="route.name === 'banks'" class="banks">
       <header>我的题库
         <RouterLink to="/import" class="textlink"><Plus/>导入题库</RouterLink>
       </header>
@@ -123,13 +143,13 @@ onMounted(load)
             @click="confirmRemoval(b)"><Trash2/></button>
         </article>
       </template>
-      <dialog ref="dialog" aria-labelledby="delete-title">
-        <h2 id="delete-title">删除「{{removing?.title}}」？</h2>
-        <p>这套题库的 {{removing?.total}} 道题、错题、收藏和答题记录将一起删除，无法恢复。</p>
+      <dialog v-if="removing" ref="dialog" aria-labelledby="delete-title" @close="removing=undefined">
+        <h2 id="delete-title">删除「{{removing.title}}」？</h2>
+        <p>这套题库的 {{removing.total}} 道题、错题、收藏和答题记录将一起删除，无法恢复。</p>
         <div><button @click="dialog?.close()">取消</button><button :disabled="working" class="problem" @click="remove">确认删除</button></div>
       </dialog>
-    </template>
-    <template v-else>
+    </main>
+    <main v-show="route.name === 'me'" class="me">
       <header>我的
         <button class="settings-button" aria-label="设置" aria-haspopup="dialog" @click="settings = true"><Settings/></button>
       </header>
@@ -176,10 +196,10 @@ onMounted(load)
           <div class="row"><HardDrive />存储位置<small>仅本机</small></div>
         </div>
       </section>
-    </template>
-  </main>
+    </main>
+  </template>
   <main v-else class="empty">
-    <img src="/focus.svg" alt="">{{loading ? '正在打开题库…' : '未能打开本地题库'}}
+    <img src="/focus.svg" alt=""><span role="status">{{loading ? '正在打开题库…' : loadError}}</span>
     <button v-if="!loading" class="primary" @click="load">重新加载</button>
   </main>
 </template>

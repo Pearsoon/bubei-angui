@@ -22,7 +22,7 @@ if (isTauri()) {
 </script>
 
 <template>
-  <RouterView :key="$route.fullPath" />
+  <RouterView :key="$route.name === 'practice' ? $route.fullPath : undefined" />
   <nav v-if="$route.name !== 'practice' && $route.name !== 'import'">
     <RouterLink to="/"><House />练习</RouterLink>
     <RouterLink to="/banks"><LibraryBig />题库</RouterLink>
