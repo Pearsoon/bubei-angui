@@ -7,17 +7,17 @@ import { pasted, readSource, type Source } from './importer'
 import { detect, fields, tableEntries } from './tables'
 import { textEntries } from './textQuestions'
 import { check, displayAnswer, kindOf, labels, type Draft, type Entry } from './recognition'
-import { scale, type Summary } from './study'
+import { scale } from './study'
+import AppDialog from './AppDialog.vue'
 
 const router = useRouter()
 const input = ref<HTMLInputElement>()
-const title = ref('')
+const customTitle = ref<string>()
 const filename = ref('')
 const notice = ref('')
 const failure = ref('')
 const busy = ref(false)
 const names = ref<string[]>([])
-const duplicate = computed(()=>names.value.includes(title.value.trim().toLowerCase()))
 const paste = ref(false)
 const raw = ref('')
 const source = shallowRef<Source>()
@@ -30,6 +30,11 @@ let applied: { header: number, columns: string[] } | undefined
 const edited = ref(false)
 const entries = shallowRef<Entry[]>([])
 const group = ref('')
+const title = computed({
+  get: () => customTitle.value ?? (group.value || filename.value.replace(/\.[^.]*$/,'')).slice(0,60),
+  set: (name: string) => { customTitle.value = name },
+})
+const duplicate = computed(()=>names.value.includes(title.value.trim().toLowerCase()))
 const groups = computed(()=>{
   const counts = new Map<string,number>()
   for (const { draft:d } of entries.value) if (d.group) counts.set(d.group,(counts.get(d.group)||0)+1)
@@ -52,16 +57,31 @@ const edit = ref<Draft>()
 const editIndex = ref(-1)
 const editError = ref('')
 
-onBeforeRouteLeave(() => !busy.value)
+const confirmChange = shallowRef<{ message: string, resolve: (ok: boolean) => void }>()
+function allowChange(losesGroup = false) {
+  if (confirmChange.value) return false
+  if (!edited.value && !losesGroup) return true
+  const message = (edited.value ? '本次手动修改的题目将丢失。' : '') +
+    (losesGroup ? '新列中找不到所选专业，导入范围将变为全部题目。' : '')
+  return new Promise<boolean>(resolve => { confirmChange.value = { message, resolve } })
+}
+function respond(ok: boolean) {
+  confirmChange.value?.resolve(ok)
+  confirmChange.value = undefined
+}
+onBeforeRouteLeave(() => !busy.value && allowChange())
 onMounted(async()=>{
-  try { names.value = (await invoke<Summary[]>('overview')).map(b=>b.title.toLowerCase()) }
+  try { names.value = (await invoke<string[]>('bank_titles')).map(name=>name.toLowerCase()) }
   catch { failure.value = '未能读取本地题库' }
 })
 async function saveTemplate() {
   try { notice.value = '已保存至 '+await invoke<string>('save_template') }
   catch(e) { notice.value = String(e) }
 }
-function reset() {
+async function reset() {
+  if (!await allowChange()) return
+  edited.value=false
+  customTitle.value=undefined
   source.value=undefined
   entries.value=[]
   notice.value=failure.value=filename.value=''
@@ -76,7 +96,6 @@ function changeGroup() {
   page.value=0
   filter.value='all'
   skip.value=false
-  title.value=(group.value || filename.value.replace(/\.[^.]*$/,'')).slice(0,60)
 }
 function toggleColumns() {
   if (showColumns.value && applied) {
@@ -86,13 +105,19 @@ function toggleColumns() {
   }
   showColumns.value=!showColumns.value
 }
-function extract() {
+async function extract() {
   failure.value=''
+  if (applied && applied.header===header.value && applied.columns.every((c,i)=>c===columns.value[i])) {
+    showColumns.value=false
+    return
+  }
   try {
     const parsed=table.value ? tableEntries(table.value,header.value,columns.value) : textEntries(source.value?.text || '')
     if (!parsed.length) throw Error('没有读到题目文字，扫描件请先转成文字')
     if (parsed.length>10000) throw Error('最多导入 10,000 题，请拆分文件')
-    group.value=''
+    const losesGroup = !!group.value && !parsed.some(e=>e.draft.group===group.value)
+    if (!await allowChange(losesGroup)) return
+    if (losesGroup) group.value=''
     changeGroup()
     entries.value=parsed
     if (table.value) applied={header:header.value,columns:[...columns.value]}
@@ -103,8 +128,17 @@ function extract() {
     showColumns.value=!!table.value
   }
 }
+async function switchSheet(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const next = Number(select.value)
+  select.value = String(sheet.value)
+  if (!await allowChange()) return
+  sheet.value = next
+  await chooseSheet()
+}
 function chooseSheet() {
   applied=undefined
+  group.value=''
   edited.value=false
   entries.value=[]
   showColumns.value=false
@@ -113,12 +147,12 @@ function chooseSheet() {
     columns.value=mapping.columns
     header.value=mapping.row
   }
-  extract()
+  return extract()
 }
 async function load(file?:File) {
   if (busy.value) return
-  reset()
   busy.value=true
+  notice.value=failure.value=''
   try {
     filename.value=file?.name || '粘贴题库'
     const data=file ? await readSource(file) : pasted(raw.value)
@@ -126,7 +160,7 @@ async function load(file?:File) {
     source.value=data
     sheet.value=data.tables.findIndex(t=>detect(t).score>=5)
     if (sheet.value<0 && !data.text.trim()) sheet.value=0
-    chooseSheet()
+    await chooseSheet()
   } catch(e) { failure.value=(e as Error).message }
   finally { busy.value=false }
 }
@@ -162,6 +196,7 @@ async function save() {
   failure.value=''
   try {
     await invoke('import_bank',{title:title.value.trim(),rows:rows.value})
+    edited.value=false
   } catch {
     failure.value='保存失败，请检查题库名称或磁盘空间。'
     return
@@ -203,7 +238,7 @@ async function save() {
       <div class="import-line"><small>{{filename}}</small><button @click="reset()">更换</button></div>
       <p v-if="source.notice" class="caution">{{source.notice}}</p>
       <p v-if="failure" class="problem" role="alert">{{failure}}</p>
-      <select v-if="source.tables.length + Number(!!source.text)>1" v-model="sheet" aria-label="选择工作表或正文" @change="chooseSheet">
+      <select v-if="source.tables.length + Number(!!source.text)>1" :value="sheet" aria-label="选择工作表或正文" @change="switchSheet">
         <option v-if="source.text" :value="-1">Word 正文</option>
         <option v-for="(t,i) in source.tables" :key="i" :value="i">{{t.name}}</option>
       </select>
@@ -218,7 +253,6 @@ async function save() {
         <label v-for="(col,i) in table.rows[header]" :key="i">{{col || '第 '+(i+1)+' 列'}}
           <select v-model="columns[i]"><option value="">忽略</option><option v-for="field in fields" :key="field">{{field}}</option></select>
         </label>
-        <p v-if="edited" class="caution">重新识别会替换本次手动修改的题目。</p>
         <button class="primary" @click="extract">按以上列重新识别</button>
       </div>
       <template v-else-if="entries.length">
@@ -259,6 +293,10 @@ async function save() {
     <label v-if="issues.length && rows.length"><input v-model="skip" :disabled="busy" type="checkbox">跳过 {{issues.length}} 条待修正记录，只导入有效题目</label>
     <button class="primary" :disabled="!canSave" @click="save">{{busy ? '正在保存…' : '确认导入 '+rows.length+' 题'}}</button>
   </footer>
+  <AppDialog v-if="confirmChange" heading="确认继续？" @close="respond(false)">
+    <p>{{confirmChange.message}}</p>
+    <div><button @click="respond(false)">取消</button><button class="problem" @click="respond(true)">继续</button></div>
+  </AppDialog>
   <dialog ref="dialog" class="edit-question" aria-labelledby="edit-title" @close="edit=undefined">
     <form v-if="edit" @submit.prevent="apply">
       <h2 id="edit-title">修改题目</h2>

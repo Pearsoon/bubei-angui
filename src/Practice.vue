@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import { useRoute } from 'vue-router'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowRight, Bookmark, Check, ChevronLeft, LayoutGrid, X } from '@lucide/vue'
 import AnswerSheet from './AnswerSheet.vue'
@@ -19,17 +19,17 @@ const multi = computed(()=>card.value?.kind === '多选题')
 const selected = ref(0)
 const drafts = new Map<number, number>()
 const sheet = shallowRef<SheetItem[]>()
-const pendingFavorites = ref(new Map<number, boolean>())
-const saved = computed(() => card.value ? pendingFavorites.value.get(card.value.id) ?? card.value.favorite : false)
-async function toggleFavorite() {
-  if (!card.value || busy.value || pendingFavorites.value.has(card.value.id)) return
-  const { id, favorite } = card.value
-  pendingFavorites.value.set(id, !favorite)
-  try {
-    await invoke('set_favorite', { bank, mode, id, favorite: !favorite })
-    if (card.value?.id === id) card.value.favorite = !favorite
-  } catch { error.value = '收藏状态未保存，请重试' }
-  finally { pendingFavorites.value.delete(id) }
+const favoriteWrite = shallowRef<Promise<void>>()
+function toggleFavorite() {
+  const current = card.value
+  if (!current || busy.value || favoriteWrite.value) return
+  current.favorite = !current.favorite
+  favoriteWrite.value = invoke<void>('set_favorite', { bank, mode, id: current.id, favorite: current.favorite })
+    .catch(() => {
+      current.favorite = !current.favorite
+      error.value = '收藏状态未保存，请重试'
+    })
+    .finally(() => { favoriteWrite.value = undefined })
 }
 const contains = (value:number|null,index:number) => value !== null &&
   (multi.value ? Boolean(value & (1 << index)) : value === index)
@@ -37,14 +37,27 @@ const letters = (value:number) => choices.value.map((_,i)=>contains(value,i) ? l
 function choose(index:number) {
   if (!card.value || busy.value || card.value.choice !== null) return
   if (multi.value) selected.value ^= (1 << index)
-  else void send({type:'answer',id:card.value.id,choice:index})
+  else send({type:'answer',id:card.value.id,choice:index})
 }
 const body = ref<HTMLElement>()
 let nextTimer: number | undefined
-onUnmounted(() => clearTimeout(nextTimer))
+let operation: Promise<void> | undefined
+function stopAutoNext() {
+  clearTimeout(nextTimer)
+}
+onBeforeRouteLeave(async () => {
+  stopAutoNext()
+  await favoriteWrite.value
+  await operation
+  stopAutoNext()
+})
+onUnmounted(() => {
+  stopAutoNext()
+  document.removeEventListener('visibilitychange', stopAutoNext)
+})
 async function showSheet() {
   if (busy.value || !card.value) return
-  clearTimeout(nextTimer)
+  stopAutoNext()
   busy.value = true
   try {
     const states = await invoke<SheetItem[]>('answer_sheet', { bank, mode })
@@ -56,28 +69,31 @@ async function showSheet() {
 function jump(position: number) {
   sheet.value = undefined
   if (card.value && position !== card.value.position) {
-    void send({type:'jump', id:card.value.id, position})
+    send({type:'jump', id:card.value.id, position})
   }
 }
 function advance() {
   const c = card.value
   if (!c || c.choice === null) return
-  if (c.pending === null) void send({type:'finish', id:c.id})
-  else jump(c.position === c.total ? c.pending : c.position + 1)
+  if (c.pending === null) send({type:'finish', id:c.id})
+  else jump(c.pending)
 }
-async function send(action: Action) {
+function send(action: Action) {
   if (busy.value) return
-  clearTimeout(nextTimer)
+  operation = perform(action)
+}
+async function perform(action: Action) {
+  stopAutoNext()
   busy.value = true
   try {
+    // SQLite only accepts a bookmark for the active question. Commit it before moving.
+    if (favoriteWrite.value) await favoriteWrite.value
     const previous = card.value
     card.value = await invoke<Card | null>('practice', { bank, mode, action })
     if (action.type === 'answer' && card.value) {
-      // Answer and bookmark requests can finish in either order.
-      if (previous?.id === card.value.id) card.value.favorite = previous.favorite
       drafts.delete(action.id)
-      if (autoNext.value && body.value && card.value.answer === action.choice &&
-          card.value.pending !== null && card.value.position < card.value.total) {
+      if (autoNext.value && !document.hidden && body.value && card.value.answer === action.choice &&
+          card.value.pending !== null && card.value.pending > card.value.position) {
         nextTimer = window.setTimeout(advance, autoNextDelay.value * 1000)
       }
     }
@@ -95,14 +111,17 @@ async function send(action: Action) {
     if (!card.value) message.value = '无法打开练习'
   } finally { busy.value = false }
 }
-onMounted(() => send({ type: 'open' }))
+onMounted(() => {
+  document.addEventListener('visibilitychange', stopAutoNext)
+  send({ type: 'open' })
+})
 </script>
 
 <template>
   <header class="bar">
     <RouterLink to="/" replace aria-label="返回首页"><ChevronLeft /></RouterLink>
     {{modes[mode]}}
-    <button v-if="card" :class="{saved}" :aria-disabled="busy || pendingFavorites.has(card.id)" :aria-pressed="saved"
+    <button v-if="card" :class="{saved:card.favorite}" :aria-disabled="busy || !!favoriteWrite" :aria-pressed="card.favorite"
       aria-label="收藏题目" @click="toggleFavorite"><Bookmark /></button>
     <span v-else />
   </header>
@@ -139,7 +158,7 @@ onMounted(() => send({ type: 'open' }))
       <button v-if="multi && card.choice === null" class="primary" :disabled="!selected" :aria-busy="busy"
         @click="send({type:'answer',id:card.id,choice:selected})">提交答案</button>
       <button v-else class="primary" :disabled="card.choice === null" :aria-busy="busy" @click="advance">
-        {{card.pending === null ? '完成练习' : card.position === card.total && card.choice !== null ? '继续未答' : '下一题'}}<ArrowRight/>
+        {{card.pending === null ? '完成练习' : card.choice !== null && card.pending !== card.position + 1 ? '继续未答' : '下一题'}}<ArrowRight/>
       </button>
     </footer>
     <AnswerSheet v-if="sheet" :card="card" :states="sheet" @jump="jump" @close="sheet = undefined" />
@@ -147,7 +166,7 @@ onMounted(() => send({ type: 'open' }))
   <main v-else class="empty">
     <img :src="finished ? '/correct.svg' : '/focus.svg'" alt="">
     <h1>{{message || '正在加载…'}}</h1>
-    <StudyNumbers v-if="finished" :count="finished.total" :correct="finished.correct" />
+    <StudyNumbers v-if="finished && finished.correct !== null" :count="finished.total" :correct="finished.correct" />
     <RouterLink v-if="message" class="primary" replace to="/">返回首页</RouterLink>
   </main>
 </template>

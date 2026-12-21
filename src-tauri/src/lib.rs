@@ -50,6 +50,11 @@ fn import_bank(
 }
 
 #[tauri::command]
+fn bank_titles(db: State<Database>) -> Result<Vec<String>, String> {
+    db.run(|conn| banks::titles(conn))
+}
+
+#[tauri::command]
 fn select_bank(db: State<Database>, bank: i64) -> Result<(), String> {
     db.run(|conn| banks::select(conn, bank))
 }
@@ -149,6 +154,7 @@ pub fn run() {
             overview,
             save_template,
             import_bank,
+            bank_titles,
             select_bank,
             remove_bank,
             set_favorite,

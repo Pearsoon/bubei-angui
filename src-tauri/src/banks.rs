@@ -49,6 +49,12 @@ pub fn overview(db: &Connection) -> Result<Vec<Summary>> {
     rows.collect()
 }
 
+pub fn titles(db: &Connection) -> Result<Vec<String>> {
+    let mut stmt = db.prepare("SELECT title FROM banks")?;
+    let rows = stmt.query_map([], |row| row.get(0))?;
+    rows.collect()
+}
+
 pub fn select(db: &Connection, bank: i64) -> Result<()> {
     db.execute("UPDATE selected SET bank=?1", [bank])?;
     Ok(())

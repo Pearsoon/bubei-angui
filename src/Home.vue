@@ -21,6 +21,7 @@ const dialog = ref<HTMLDialogElement>()
 const settings = ref(false)
 const delayText = computed(() => autoNextDelay.value === 0 ? '立即' : autoNextDelay.value.toFixed(1) + ' 秒')
 const loadError = ref('')
+let dayRefresh: Promise<void> | undefined
 async function confirmRemoval(bank:Summary) {
   removing.value=bank
   await nextTick()
@@ -28,19 +29,24 @@ async function confirmRemoval(bank:Summary) {
 }
 async function select(bank:number) {
   if (working.value) return
+  if (stats.value?.id === bank) return router.replace('/')
   working.value = true
   try {
+    await dayRefresh
     await invoke('select_bank',{bank})
-    await load()
-    await router.replace('/')
+    // Match overview's selected-first order without recounting every question.
+    banks.value.sort((a,b) => Number(b.id===bank) - Number(a.id===bank) || b.id-a.id)
+    if (route.name === 'banks') await router.replace('/')
   } catch { error.value = '无法切换题库，请重试' }
-  finally { working.value = false }
+  finally { working.value = false; refreshDay() }
 }
 async function remove() {
   if (working.value || !removing.value) return
+  const { id, title } = removing.value
   working.value = true
   try {
-    await invoke('remove_bank',{bank:removing.value.id,title:removing.value.title})
+    await dayRefresh
+    await invoke('remove_bank',{bank:id,title})
     dialog.value?.close()
     await load()
   } catch { dialog.value?.close(); error.value = '删除失败，请重试' }
@@ -67,7 +73,8 @@ async function load() {
   } finally { loading.value = false }
 }
 function refreshDay() {
-  if (!document.hidden && loadedDay && loadedDay !== new Date().toDateString() && !working.value) void load()
+  if (!document.hidden && loadedDay && loadedDay !== new Date().toDateString() && !working.value)
+    dayRefresh = load()
 }
 watch(() => route.name, () => {
   settings.value = false

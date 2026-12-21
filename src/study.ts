@@ -11,7 +11,7 @@ export interface SheetItem {
 }
 export interface Card {
   id: number
-  correct: number
+  correct: number | null
   answered: number
   pending: number | null
   position: number

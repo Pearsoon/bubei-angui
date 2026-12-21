@@ -29,7 +29,7 @@ pub struct Card {
     choice: Option<i64>,
     answer: Option<i64>,
     explanation: Option<String>,
-    correct: i64,
+    correct: Option<i64>,
     answered: i64,
     pending: Option<i64>,
 }
@@ -74,18 +74,27 @@ pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<SheetI
 }
 
 fn current(db: &Connection, bank: i64, mode: &str) -> Result<Card> {
+    // Only the completion screen needs the score. Keep normal turns on the
+    // small rounds table instead of joining every question on each tap.
     db.query_row(
         "SELECT q.id,r.position,s.total,
                 q.stem,q.choices,q.favorite,r.choice,
                 CASE WHEN r.choice IS NOT NULL THEN q.answer END,
                 CASE WHEN r.choice IS NOT NULL THEN q.explanation END,
-                s.correct,q.kind,s.answered,s.pending
+                CASE WHEN s.answered=s.total THEN (
+                    SELECT count(*) FROM rounds a JOIN questions b ON b.id=a.question
+                    WHERE a.mode=?1 AND a.bank=?2 AND a.choice=b.answer
+                ) END,
+                q.kind,s.answered,
+                coalesce((
+                    SELECT min(position) FROM rounds
+                    WHERE mode=?1 AND bank=?2 AND position>r.position AND choice IS NULL
+                ), s.first_pending)
          FROM rounds r JOIN questions q ON q.id=r.question
          CROSS JOIN (
-             SELECT count(*) AS total, count(a.choice) AS answered,
-                    count(*) FILTER (WHERE a.choice=b.answer) AS correct,
-                    min(a.position) FILTER (WHERE a.choice IS NULL) AS pending
-             FROM rounds a JOIN questions b ON a.question=b.id WHERE a.mode=?1 AND a.bank=?2
+             SELECT count(*) AS total, count(choice) AS answered,
+                    min(position) FILTER (WHERE choice IS NULL) AS first_pending
+             FROM rounds WHERE mode=?1 AND bank=?2
          ) s WHERE r.mode=?1 AND r.bank=?2 AND r.active=1",
         params![mode,bank],
         |r| {
@@ -258,7 +267,7 @@ mod tests {
             act(&mut db, 2, "ordered", Answer { id, choice: 3 })?
                 .unwrap()
                 .correct,
-            1
+            Some(1)
         );
         select(&db, 1)?;
         let a = &overview(&db)?[0];
@@ -334,7 +343,7 @@ mod tests {
         assert_eq!(act(&mut db, 1, mode, Open)?.unwrap().position, 3);
         let id = act(&mut db, 1, mode, Jump { id, position: 1 })?.unwrap().id;
         let first = act(&mut db, 1, mode, Answer { id, choice: 1 })?.unwrap();
-        assert_eq!((first.answered, first.correct, first.pending), (2, 1, Some(2)));
+        assert_eq!((first.answered, first.correct, first.pending), (2, None, Some(2)));
         assert_eq!(answer_sheet(&db, 1, mode)?, vec![
             SheetItem { kind: "单选题".into(), correct: Some(true) },
             SheetItem { kind: "多选题".into(), correct: None },
@@ -345,10 +354,29 @@ mod tests {
             SheetItem { kind: "判断题".into(), correct: None },
         ]);
         let id = act(&mut db, 1, mode, Jump { id, position: 2 })?.unwrap().id;
-        act(&mut db, 1, mode, Answer { id, choice: 1 })?;
+        let last = act(&mut db, 1, mode, Answer { id, choice: 1 })?.unwrap();
+        assert_eq!((last.answered, last.correct, last.pending), (3, Some(1), None));
         assert!(act(&mut db, 1, mode, Finish { id })?.is_none());
         assert!(answer_sheet(&db, 1, mode)?.is_empty());
         assert_eq!(overview(&db)?[0].today, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn next_unanswered_skips_reviewed_positions_and_wraps() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        migrate(&mut db)?;
+        import(&mut db, "补题", &[sample(), sample(), sample(), sample(), sample()])?;
+        let mode = "ordered";
+        let mut card = act(&mut db, 1, mode, Open)?.unwrap();
+        for (position, next) in [(3, 4), (2, 4), (5, 1), (4, 1)] {
+            card = act(&mut db, 1, mode, Jump { id: card.id, position })?.unwrap();
+            card = act(&mut db, 1, mode, Answer { id: card.id, choice: 1 })?.unwrap();
+            assert_eq!(card.pending, Some(next));
+        }
+        let resumed = act(&mut db, 1, mode, Open)?.unwrap();
+        assert_eq!((resumed.position, resumed.pending, resumed.answered), (4, Some(1), 4));
+        assert!(act(&mut db, 1, mode, Finish { id: resumed.id }).is_err());
         Ok(())
     }
 
@@ -404,7 +432,7 @@ mod tests {
             assert_eq!(act(&mut db, 1, "ordered", Open)?.unwrap().position, 2);
             let id = act(&mut db, 1, "wrong", Open)?.unwrap().id;
             let review = act(&mut db, 1, "wrong", Answer { id, choice: 1 })?.unwrap();
-            assert_eq!((review.correct, review.total), (1, 1));
+            assert_eq!((review.correct, review.total), (Some(1), 1));
             assert!(act(&mut db, 1, "wrong", Finish { id })?.is_none());
             assert!(act(&mut db, 1, "wrong", Open)?.is_none());
             assert_eq!(act(&mut db, 1, "favorites", Open)?.unwrap().id, id);
