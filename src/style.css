@@ -119,7 +119,8 @@ nav .router-link-exact-active svg { fill: #e4e9ff }
 .bar { justify-content: space-between; font-size: 1.1rem; height: 4.5rem; padding: 0 .75rem; flex-shrink: 0 }
 .bar a,.bar button,.bar span { display: grid; place-items: center; width: 2.75rem; height: 2.75rem }
 .bar svg { width: 1.5rem; height: 1.5rem }
-.question-meta { justify-content: space-between; margin: .8rem 0; font-size: .9rem; font-weight: 600 }
+.question-meta { margin: .15rem 0 .45rem; font-size: .9rem; font-weight: 600 }
+.question-meta .textlink { margin-left:auto }
 .question-meta small { color: var(--blue); font-weight: 600; padding: .3rem .65rem; background: #edf1ff; border-radius: .3rem }
 .question h1 { font-size: 1.25rem; line-height: 1.68; margin: 1.5rem 0 1.35rem; overflow-wrap: anywhere }
 .option {
@@ -241,12 +242,13 @@ dialog button { min-height:2.5rem }
   margin-left:auto; margin-right:-.65rem; width:2.75rem; height:2.75rem;
   display:grid; place-items:center; color:var(--blue);
 }
-.settings { width:min(22rem,90%); padding:1.1rem 1.4rem 1.4rem; border-radius:1.5rem }
-.settings::backdrop { background:#111c384d; backdrop-filter:blur(3px) }
-.settings header { height:2.75rem; justify-content:space-between; margin-bottom:.65rem }
-.settings h2 { margin:0; font-size:1.25rem }
-.settings header button { display:grid; place-items:center; width:2.75rem; height:2.75rem; margin-right:-.5rem }
-.settings header svg { width:1.8rem; height:1.8rem; padding:.35rem; background:#f2f4f9; color:var(--muted); border-radius:50% }
+.settings { width:min(22rem,90%); padding:1.1rem 1.4rem 1.4rem }
+:is(.settings,.answer-sheet) { border-radius:1.5rem }
+:is(.settings,.answer-sheet)::backdrop { background:#111c384d; backdrop-filter:blur(3px) }
+dialog header { height:2.75rem; justify-content:space-between; margin-bottom:.65rem }
+dialog header h2 { margin:0; font-size:1.25rem }
+dialog header button { display:grid; place-items:center; width:2.75rem; height:2.75rem; margin-right:-.5rem }
+dialog header svg { width:1.8rem; height:1.8rem; padding:.35rem; background:#f2f4f9; color:var(--muted); border-radius:50% }
 .settings .row { width:100%; justify-content:space-between; min-height:3rem }
 .settings .row span { flex:none; width:2.75rem; padding:.1875rem; background:#c9d0df; border-radius:2rem }
 .settings .row span::before { content:""; display:block; width:1.25rem; height:1.25rem; background:white; border-radius:50% }

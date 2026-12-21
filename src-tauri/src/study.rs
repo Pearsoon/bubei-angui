@@ -30,6 +30,8 @@ pub struct Card {
     answer: Option<i64>,
     explanation: Option<String>,
     correct: i64,
+    answered: i64,
+    pending: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -38,18 +40,33 @@ pub enum Action {
     Open,
     Answer { id: i64, choice: i64 },
     Favorite { id: i64 },
-    Move { id: i64, step: i64 },
+    Jump { id: i64, position: i64 },
+    Finish { id: i64 },
+}
+
+pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<Option<bool>>> {
+    let mut stmt = db.prepare(
+        "SELECT r.choice=q.answer FROM rounds r JOIN questions q ON r.question=q.id
+         WHERE r.bank=?1 AND r.mode=?2 ORDER BY r.position",
+    )?;
+    let rows = stmt.query_map(params![bank, mode], |r| r.get(0))?;
+    rows.collect()
 }
 
 fn current(db: &Connection, bank: i64, mode: &str) -> Result<Card> {
     db.query_row(
-        "SELECT q.id,r.position,(SELECT count(*) FROM rounds WHERE mode=?1 AND bank=?2),
+        "SELECT q.id,r.position,s.total,
                 q.stem,q.choices,q.favorite,r.choice,
                 CASE WHEN r.choice IS NOT NULL THEN q.answer END,
                 CASE WHEN r.choice IS NOT NULL THEN q.explanation END,
-                (SELECT count(*) FROM rounds a JOIN questions b ON a.question=b.id
-                 WHERE a.mode=?1 AND a.bank=?2 AND a.choice=b.answer),q.kind
-         FROM rounds r JOIN questions q ON q.id=r.question WHERE r.mode=?1 AND r.bank=?2 AND r.active=1",
+                s.correct,q.kind,s.answered,s.pending
+         FROM rounds r JOIN questions q ON q.id=r.question
+         CROSS JOIN (
+             SELECT count(*) AS total, count(a.choice) AS answered,
+                    count(*) FILTER (WHERE a.choice=b.answer) AS correct,
+                    min(a.position) FILTER (WHERE a.choice IS NULL) AS pending
+             FROM rounds a JOIN questions b ON a.question=b.id WHERE a.mode=?1 AND a.bank=?2
+         ) s WHERE r.mode=?1 AND r.bank=?2 AND r.active=1",
         params![mode,bank],
         |r| {
             Ok(Card {
@@ -64,6 +81,8 @@ fn current(db: &Connection, bank: i64, mode: &str) -> Result<Card> {
                 explanation: r.get(8)?,
                 correct: r.get(9)?,
                 kind: r.get(10)?,
+                answered: r.get(11)?,
+                pending: r.get(12)?,
             })
         },
     )
@@ -135,28 +154,22 @@ pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result
                     [id],
                 )?;
             }
-            Action::Move { id, step }
-                if id == c.id && (step == -1 || step == 1 && c.choice.is_some()) =>
-            {
-                let next = c.position + step;
-                if next < 1 {
-                    return Err(InvalidQuery);
-                }
-                if next > c.total {
-                    tx.execute(
-                        "DELETE FROM rounds WHERE mode=?1 AND bank=?2",
-                        params![mode, bank],
-                    )?;
-                    tx.commit()?;
-                    return Ok(None);
-                }
+            Action::Finish { id } if id == c.id && c.answered == c.total => {
+                tx.execute(
+                    "DELETE FROM rounds WHERE mode=?1 AND bank=?2",
+                    params![mode, bank],
+                )?;
+                tx.commit()?;
+                return Ok(None);
+            }
+            Action::Jump { id, position } if id == c.id && (1..=c.total).contains(&position) => {
                 tx.execute(
                     "UPDATE rounds SET active=0 WHERE mode=?1 AND bank=?2 AND active=1",
                     params![mode, bank],
                 )?;
                 tx.execute(
                     "UPDATE rounds SET active=1 WHERE mode=?1 AND bank=?2 AND position=?3",
-                    params![mode, bank, next],
+                    params![mode, bank, position],
                 )?;
             }
             _ => return Err(InvalidQuery),
@@ -192,7 +205,7 @@ mod tests {
         let a = act(&mut db, 1, "ordered", Open)?.unwrap().id;
         act(&mut db, 1, "ordered", Favorite { id: a })?;
         act(&mut db, 1, "ordered", Answer { id: a, choice: 0 })?;
-        act(&mut db, 1, "ordered", Move { id: a, step: 1 })?;
+        act(&mut db, 1, "ordered", Jump { id: a, position: 2 })?;
         let mut bad = sample();
         bad.answer = 3;
         assert!(import(&mut db, "题库 B", &[sample(), bad]).is_err());
@@ -236,6 +249,35 @@ mod tests {
     }
 
     #[test]
+    fn jumps_preserve_gaps_and_only_submissions_count() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        migrate(&mut db)?;
+        import(&mut db, "跳题", &[sample(), sample(), sample()])?;
+        let mode = "ordered";
+        let id = act(&mut db, 1, mode, Open)?.unwrap().id;
+        assert!(act(&mut db, 1, mode, Jump { id, position: 4 }).is_err());
+        let last = act(&mut db, 1, mode, Jump { id, position: 3 })?.unwrap();
+        assert_eq!((last.position, last.answered, last.answer), (3, 0, None));
+        assert!(act(&mut db, 1, mode, Answer { id, choice: 1 }).is_err());
+        let id = last.id;
+        act(&mut db, 1, mode, Answer { id, choice: 0 })?;
+        assert!(act(&mut db, 1, mode, Finish { id }).is_err());
+        assert_eq!(act(&mut db, 1, mode, Open)?.unwrap().position, 3);
+        let id = act(&mut db, 1, mode, Jump { id, position: 1 })?.unwrap().id;
+        let first = act(&mut db, 1, mode, Answer { id, choice: 1 })?.unwrap();
+        assert_eq!((first.answered, first.correct, first.pending), (2, 1, Some(2)));
+        assert_eq!(answer_sheet(&db, 1, mode)?, vec![Some(true), None, Some(false)]);
+        act(&mut db, 1, "wrong", Open)?;
+        assert_eq!(answer_sheet(&db, 1, "wrong")?, vec![None]);
+        let id = act(&mut db, 1, mode, Jump { id, position: 2 })?.unwrap().id;
+        act(&mut db, 1, mode, Answer { id, choice: 1 })?;
+        assert!(act(&mut db, 1, mode, Finish { id })?.is_none());
+        assert!(answer_sheet(&db, 1, mode)?.is_empty());
+        assert_eq!(overview(&db)?[0].today, 3);
+        Ok(())
+    }
+
+    #[test]
     fn upgrade_keeps_previous_cursor() -> Result<()> {
         let mut db = Connection::open_in_memory()?;
         db.execute_batch(include_str!("init.sql"))?;
@@ -274,7 +316,7 @@ mod tests {
             assert_eq!(result.answer, Some(1));
             assert!(act(&mut db, 1, "ordered", Answer { id, choice: 1 }).is_err());
             act(&mut db, 1, "ordered", Favorite { id })?;
-            act(&mut db, 1, "ordered", Move { id, step: 1 })?;
+            act(&mut db, 1, "ordered", Jump { id, position: 2 })?;
         }
         {
             let mut db = Connection::open(&path)?;
@@ -288,7 +330,7 @@ mod tests {
             let id = act(&mut db, 1, "wrong", Open)?.unwrap().id;
             let review = act(&mut db, 1, "wrong", Answer { id, choice: 1 })?.unwrap();
             assert_eq!((review.correct, review.total), (1, 1));
-            assert!(act(&mut db, 1, "wrong", Move { id, step: 1 })?.is_none());
+            assert!(act(&mut db, 1, "wrong", Finish { id })?.is_none());
             assert!(act(&mut db, 1, "wrong", Open)?.is_none());
             assert_eq!(act(&mut db, 1, "favorites", Open)?.unwrap().id, id);
             assert_eq!(overview(&db)?[0].correct, 1);

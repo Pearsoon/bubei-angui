@@ -60,6 +60,11 @@ fn remove_bank(db: State<Database>, bank: i64, title: String) -> Result<(), Stri
 }
 
 #[tauri::command]
+fn answer_sheet(db: State<Database>, bank: i64, mode: String) -> Result<Vec<Option<bool>>, String> {
+    db.run(|conn| study::answer_sheet(conn, bank, &mode))
+}
+
+#[tauri::command]
 fn practice(
     bank: i64,
     db: State<Database>,
@@ -123,6 +128,7 @@ pub fn run() {
             import_bank,
             select_bank,
             remove_bank,
+            answer_sheet,
             practice,
             window_scale
         ])

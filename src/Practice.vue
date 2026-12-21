@@ -2,7 +2,8 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowRight, Bookmark, Check, ChevronLeft, X } from '@lucide/vue'
+import { ArrowRight, Bookmark, Check, ChevronLeft, LayoutGrid, X } from '@lucide/vue'
+import AnswerSheet from './AnswerSheet.vue'
 import StudyNumbers from './StudyNumbers.vue'
 import { autoNext, autoNextDelay, error, modes, type Action, type Card, type Mode } from './study'
 
@@ -16,6 +17,8 @@ const choices = computed<string[]>(() => card.value ? JSON.parse(card.value.choi
 const label = (index: number) => String.fromCharCode(65 + index)
 const multi = computed(()=>card.value?.kind === '多选题')
 const selected = ref(0)
+const drafts = new Map<number, number>()
+const sheet = ref<(boolean | null)[]>()
 const contains = (value:number|null,index:number) => value !== null &&
   (multi.value ? Boolean(value & (1 << index)) : value === index)
 const letters = (value:number) => choices.value.map((_,i)=>contains(value,i) ? label(i) : '').join('')
@@ -27,6 +30,29 @@ function choose(index:number) {
 const body = ref<HTMLElement>()
 let nextTimer: number | undefined
 onUnmounted(() => clearTimeout(nextTimer))
+async function showSheet() {
+  if (busy.value || !card.value) return
+  clearTimeout(nextTimer)
+  busy.value = true
+  try {
+    const states = await invoke<(boolean | null)[]>('answer_sheet', { bank, mode })
+    if (states.length !== card.value.total) throw new Error()
+    sheet.value = states
+  } catch { error.value = '答题卡读取失败，请重试' }
+  finally { busy.value = false }
+}
+function jump(position: number) {
+  sheet.value = undefined
+  if (card.value && position !== card.value.position) {
+    void send({type:'jump', id:card.value.id, position})
+  }
+}
+function advance() {
+  const c = card.value
+  if (!c || c.choice === null) return
+  if (c.pending === null) void send({type:'finish', id:c.id})
+  else jump(c.position === c.total ? c.pending : c.position + 1)
+}
 async function send(action: Action) {
   if (busy.value) return
   clearTimeout(nextTimer)
@@ -34,16 +60,21 @@ async function send(action: Action) {
   try {
     const previous = card.value
     card.value = await invoke<Card | null>('practice', { bank, mode, action })
-    if (action.type === 'answer' && autoNext.value && body.value &&
-        card.value?.answer === action.choice && card.value.position < card.value.total) {
-      nextTimer = window.setTimeout(() => send({type:'move', id:action.id, step:1}), autoNextDelay.value * 1000)
+    if (action.type === 'answer' && card.value) {
+      drafts.delete(action.id)
+      if (autoNext.value && body.value && card.value.answer === action.choice &&
+          card.value.pending !== null && card.value.position < card.value.total) {
+        nextTimer = window.setTimeout(advance, autoNextDelay.value * 1000)
+      }
     }
-    if (action.type === 'move') {
-      selected.value = 0
-      if (!card.value && previous) finished.value = previous
+    if (action.type === 'jump' && card.value && previous) {
+      if (previous.choice === null && selected.value) drafts.set(previous.id, selected.value)
+      else drafts.delete(previous.id)
+      selected.value = drafts.get(card.value.id) ?? 0
       if (body.value) body.value.scrollTop = 0
     }
-    if (!card.value) message.value = action.type === 'move' ? '本轮练习已完成' :
+    if (action.type === 'finish' && previous) finished.value = previous
+    if (!card.value) message.value = action.type === 'finish' ? '本轮练习已完成' :
       mode === 'wrong' ? '暂无错题' : '还没有收藏题目'
   } catch {
     error.value = '操作失败，请重试'
@@ -65,8 +96,9 @@ onMounted(() => send({ type: 'open' }))
     <main ref="body" class="question">
       <div class="question-meta"><small>{{card.kind}}</small>
         <span>{{card.position}} / {{card.total}}</span>
+        <button class="textlink" :disabled="busy" aria-haspopup="dialog" @click="showSheet"><LayoutGrid/>答题卡</button>
       </div>
-      <progress :value="card.position" :max="card.total" aria-label="本轮进度" />
+      <progress :value="card.answered" :max="card.total" aria-label="本轮已答" />
       <h1>{{card.stem}}</h1>
       <button v-for="(choice,index) in choices" :key="index" class="option"
         :disabled="busy || card.choice !== null"
@@ -88,13 +120,14 @@ onMounted(() => send({ type: 'open' }))
       </aside>
     </main>
     <footer>
-      <button v-if="card.position > 1" :disabled="busy" @click="send({type:'move',id:card.id,step:-1})"><ChevronLeft/>上一题</button>
+      <button v-if="card.position > 1" :disabled="busy" @click="jump(card.position - 1)"><ChevronLeft/>上一题</button>
       <button v-if="multi && card.choice === null" class="primary" :disabled="busy || !selected"
         @click="send({type:'answer',id:card.id,choice:selected})">提交答案</button>
-      <button v-else class="primary" :disabled="busy || card.choice === null" @click="send({type:'move',id:card.id,step:1})">
-        {{card.position === card.total ? '完成练习' : '下一题'}}<ArrowRight/>
+      <button v-else class="primary" :disabled="busy || card.choice === null" @click="advance">
+        {{card.pending === null ? '完成练习' : card.position === card.total && card.choice !== null ? '继续未答' : '下一题'}}<ArrowRight/>
       </button>
     </footer>
+    <AnswerSheet v-if="sheet" :card="card" :states="sheet" @jump="jump" @close="sheet = undefined" />
   </template>
   <main v-else class="empty">
     <img :src="finished ? '/correct.svg' : '/focus.svg'" alt="">

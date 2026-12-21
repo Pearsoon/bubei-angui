@@ -49,6 +49,9 @@ jobs:
         run: npm run win
       - if: runner.os == 'macOS'
         run: npm run mac
+      - name: Test local database and practice rounds
+        if: runner.os == 'macOS'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --release --locked
       - if: runner.os == 'Linux'
         uses: actions/setup-java@v5
         with:

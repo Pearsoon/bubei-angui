@@ -8,6 +8,8 @@ export type Mode = keyof typeof modes
 export interface Card {
   id: number
   correct: number
+  answered: number
+  pending: number | null
   position: number
   total: number
   kind: string
@@ -19,7 +21,7 @@ export interface Card {
   explanation: string | null
 }
 export type Action = { type: 'open' } | { type: 'answer', id: number, choice: number }
-  | { type: 'move', id: number, step: number } | { type: 'favorite', id: number }
+  | { type: 'jump', id: number, position: number } | { type: 'favorite' | 'finish', id: number }
 export interface Summary {
   id: number
   title: string
