@@ -4,9 +4,9 @@ import { useRouter } from 'vue-router'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
-  ListOrdered, Minus, Plus, ShieldCheck, Shuffle, Trash2, FileUp, Check,
+  ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check,
 } from '@lucide/vue'
-import { error, resize, scale, type Summary } from './study'
+import { autoNext, error, resize, scale, toggleAutoNext, type Summary } from './study'
 import StudyNumbers from './StudyNumbers.vue'
 import { version } from '../package.json'
 
@@ -16,6 +16,7 @@ const stats = computed<Summary | undefined>(()=>banks.value[0])
 const working = ref(false)
 const removing = ref<Summary>()
 const dialog = ref<HTMLDialogElement>()
+const settings = ref<HTMLDialogElement>()
 const failed = ref(false)
 async function select(bank:number) {
   if (working.value) return
@@ -121,7 +122,16 @@ onMounted(load)
       </dialog>
     </template>
     <template v-else>
-      <header>我的</header>
+      <header>我的
+        <button class="textlink" aria-haspopup="dialog" @click="settings?.showModal()"><Settings/>设置</button>
+      </header>
+      <dialog ref="settings" class="settings" aria-labelledby="settings-title">
+        <h2 id="settings-title">设置<button class="textlink" @click="settings?.close()">完成</button></h2>
+        <button class="row" role="switch" :aria-checked="autoNext" aria-describedby="auto-next-info" @click="toggleAutoNext">
+          答对后自动下一题<span aria-hidden="true"></span>
+        </button>
+        <p id="auto-next-info">适用于所有题库。答错或做到最后一题时停留在当前页。</p>
+      </dialog>
       <div class="identity">
         <img src="/wink.svg" alt="">
         <div><h1>不背安规</h1><p><ShieldCheck/>本地离线 · v{{version}}</p></div>

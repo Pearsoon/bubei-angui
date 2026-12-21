@@ -32,6 +32,12 @@ export interface Summary {
   resume: boolean
 }
 export const scale = ref<number | null>(null)
+export const autoNext = ref(localStorage.getItem('autoNext') === 'true')
+export function toggleAutoNext() {
+  const enabled = !autoNext.value
+  localStorage.setItem('autoNext', String(enabled))
+  autoNext.value = enabled
+}
 export const error = ref('')
 export async function resize(percent: number) {
   try {

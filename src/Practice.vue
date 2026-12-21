@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowRight, Bookmark, Check, ChevronLeft, X } from '@lucide/vue'
 import StudyNumbers from './StudyNumbers.vue'
-import { error, modes, type Action, type Card, type Mode } from './study'
+import { autoNext, error, modes, type Action, type Card, type Mode } from './study'
 
 const bank = Number(useRoute().params.bank)
 const mode = useRoute().params.mode as Mode
@@ -25,12 +25,19 @@ function choose(index:number) {
   else void send({type:'answer',id:card.value.id,choice:index})
 }
 const body = ref<HTMLElement>()
+let nextTimer: number | undefined
+onUnmounted(() => clearTimeout(nextTimer))
 async function send(action: Action) {
   if (busy.value) return
+  clearTimeout(nextTimer)
   busy.value = true
   try {
     const previous = card.value
     card.value = await invoke<Card | null>('practice', { bank, mode, action })
+    if (action.type === 'answer' && autoNext.value && body.value &&
+        card.value?.answer === action.choice && card.value.position < card.value.total) {
+      nextTimer = window.setTimeout(() => send({type:'move', id:action.id, step:1}), 800)
+    }
     if (action.type === 'move') {
       selected.value = 0
       if (!card.value && previous) finished.value = previous
