@@ -29,7 +29,7 @@ const showColumns = ref(false)
 const populated = computed(()=>table.value ? dataColumns(table.value,header.value) : [])
 const mappingError = computed(()=>populated.value.length ? columnProblem(columns.value) : '没有读到数据，请检查起始行或工作表')
 const content = ref<HTMLElement>()
-let applied: { header: number, columns: string[] } | undefined
+let applied: { header: number, columns: string[], manual: boolean } | undefined
 const edited = ref(false)
 const entries = shallowRef<Entry[]>([])
 const duplicate = computed(()=>names.value.includes(title.value.trim().toLowerCase()))
@@ -96,10 +96,15 @@ function setStep(mapping:boolean) {
 }
 function back() {
   if (!source.value) return router.replace('/banks')
-  if (!applied) return reset()
-  header.value=applied.header
-  columns.value=[...applied.columns]
-  setStep(!showColumns.value)
+  if (!showColumns.value) return reset()
+  if (applied) {
+    header.value=applied.header
+    columns.value=[...applied.columns]
+  } else if (table.value) {
+    header.value=detect(table.value).row
+    suggestColumns()
+  }
+  setStep(false)
 }
 async function extract() {
   failure.value=''
@@ -115,12 +120,11 @@ async function extract() {
     show('all')
     skip.value=false
     entries.value=parsed
-    if (table.value) applied={header:header.value,columns:[...columns.value]}
+    if (table.value) applied={header:header.value,columns:[...columns.value],manual:showColumns.value}
     edited.value=false
     setStep(false)
   } catch(e) {
     failure.value=(e as Error).message
-    showColumns.value=!!table.value
   }
 }
 async function switchSheet(event: Event) {
@@ -135,11 +139,11 @@ function chooseSheet() {
   applied=undefined
   edited.value=false
   entries.value=[]
-  setStep(!!table.value)
+  setStep(false)
   if (table.value) {
     header.value=detect(table.value).row
     suggestColumns()
-    return
+    if (mappingError.value) return
   }
   return extract()
 }
@@ -224,7 +228,7 @@ async function save() {
       <h2>可以直接使用原题库</h2>
       <p>Word 和 TXT 支持题号、同行或分行选项、题后答案和解析，也能匹配文末的编号答案。</p>
       <div class="example">1. 下列哪些是偶数？<br>A. 2　 B. 3　 C. 4<br>答案：AC　解析：2 和 4 能被 2 整除。</div>
-      <p>表格会显示每列的内容示例，按示例选择题干、选项和答案。一次最多 10,000 题。</p>
+      <p>表格会自动识别题干、选项和答案。一次最多 10,000 题。</p>
       <button v-if="scale" class="textlink" @click="saveTemplate"><Download/>保存 Excel 模板</button>
       <p v-if="notice" role="status">{{notice}}</p>
       <p class="privacy"><ShieldCheck/>只在本机识别，不上传文件</p>
@@ -254,11 +258,11 @@ async function save() {
           <small v-for="(sample,i) in col.values" :key="i" :title="sample">{{sample}}</small>
         </label>
       </div>
+      <template v-else-if="table && !entries.length && mappingError">
+        <p class="problem" role="alert">{{populated.length ? '未能自动识别表格，请按内容示例选择各列。' : '这张工作表没有题目数据。'}}</p>
+        <button v-if="populated.length" class="textlink" @click="setStep(true)">手动选择列</button>
+      </template>
       <template v-else-if="entries.length">
-        <div v-if="table" class="import-line">
-          <small>{{table.name}} · 共 {{entries.length}} 题</small>
-          <button @click="back">修改每列内容</button>
-        </div>
         <label class="bank-input">题库名称<input v-model="title" maxlength="60" placeholder="请输入题库名称" :disabled="busy"></label>
         <p v-if="duplicate" class="problem" role="alert">已有同名题库，请换个名字。</p>
         <h2>可导入 {{rows.length}} 题</h2>
@@ -269,7 +273,11 @@ async function save() {
           <button :class="{on:filter==='warning'}" :disabled="!warnings.length" @click="show('warning')">提醒 {{warnings.length}}</button>
         </div>
         <p v-if="warnings.length" class="caution">有 {{warnings.length}} 题选项重复，将按原答案字母保留。</p>
-        <p v-if="issues.length" class="problem">请修正待处理题目，或勾选下方跳过。</p>
+        <p v-if="issues.length" class="problem">{{rows.length ? '请修正待处理题目，或勾选下方跳过。' : '请先修正待处理题目。'}}</p>
+        <div v-if="table && (!rows.length || filter==='issue' || applied?.manual)" class="import-line">
+          <small>{{applied?.manual ? '已手动指定列' : '列识别有误？'}}</small>
+          <button @click="setStep(true)">手动选择列</button>
+        </div>
         <article v-for="e in list.slice(page*size,page*size+size)" :key="e.draft.source">
           <div class="import-line"><small>{{e.draft.source}} {{e.question?.kind || e.draft.kind}}</small>
             <button @click="openEditor(e)"><Pencil/>修改</button></div>
