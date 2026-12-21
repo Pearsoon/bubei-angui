@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onMounted, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
 import { pasted, readSource, type Source } from './importer'
@@ -26,6 +26,8 @@ const table = computed(()=>source.value?.tables[sheet.value])
 const header = ref(0)
 const columns = ref<string[]>([])
 const showColumns = ref(false)
+let applied: { header: number, columns: string[] } | undefined
+const edited = ref(false)
 const entries = shallowRef<Entry[]>([])
 const group = ref('')
 const groups = computed(()=>{
@@ -50,6 +52,7 @@ const edit = ref<Draft>()
 const editIndex = ref(-1)
 const editError = ref('')
 
+onBeforeRouteLeave(() => !busy.value)
 onMounted(async()=>{
   try { names.value = (await invoke<Summary[]>('overview')).map(b=>b.title.toLowerCase()) }
   catch { failure.value = '未能读取本地题库' }
@@ -75,15 +78,25 @@ function changeGroup() {
   skip.value=false
   title.value=(group.value || filename.value.replace(/\.[^.]*$/,'')).slice(0,60)
 }
+function toggleColumns() {
+  if (showColumns.value && applied) {
+    header.value=applied.header
+    columns.value=[...applied.columns]
+    failure.value=''
+  }
+  showColumns.value=!showColumns.value
+}
 function extract() {
   failure.value=''
-  group.value=''
-  changeGroup()
-  entries.value=[]
   try {
-    entries.value=table.value ? tableEntries(table.value,header.value,columns.value) : textEntries(source.value?.text || '')
-    if (!entries.value.length) throw Error('没有读到题目文字，扫描件请先转成文字')
-    if (entries.value.length>10000) throw Error('最多导入 10,000 题，请拆分文件')
+    const parsed=table.value ? tableEntries(table.value,header.value,columns.value) : textEntries(source.value?.text || '')
+    if (!parsed.length) throw Error('没有读到题目文字，扫描件请先转成文字')
+    if (parsed.length>10000) throw Error('最多导入 10,000 题，请拆分文件')
+    group.value=''
+    changeGroup()
+    entries.value=parsed
+    if (table.value) applied={header:header.value,columns:[...columns.value]}
+    edited.value=false
     showColumns.value=false
   } catch(e) {
     failure.value=(e as Error).message
@@ -91,6 +104,10 @@ function extract() {
   }
 }
 function chooseSheet() {
+  applied=undefined
+  edited.value=false
+  entries.value=[]
+  showColumns.value=false
   if (table.value) {
     const mapping=detect(table.value)
     columns.value=mapping.columns
@@ -132,6 +149,7 @@ function apply() {
   const copy=entries.value.slice()
   copy[editIndex.value]=updated
   entries.value=copy
+  edited.value=true
   dialog.value?.close()
   if (!list.value.length) show('all')
   else if (page.value*size>=list.value.length) page.value--
@@ -141,11 +159,15 @@ const canSave=computed(()=> !busy.value && !duplicate.value && title.value.trim(
 async function save() {
   if (!canSave.value) return
   busy.value=true
+  failure.value=''
   try {
     await invoke('import_bank',{title:title.value.trim(),rows:rows.value})
-    await router.replace('/')
-  } catch { failure.value='保存失败，请检查题库名称或磁盘空间。' }
+  } catch {
+    failure.value='保存失败，请检查题库名称或磁盘空间。'
+    return
+  }
   finally { busy.value=false }
+  await router.replace('/')
 }
 </script>
 <template>
@@ -153,7 +175,7 @@ async function save() {
     <button :disabled="busy" aria-label="返回" @click="source ? reset() : router.replace('/banks')"><ChevronLeft /></button>
     {{source ? '核对题库' : '导入题库'}}<span />
   </header>
-  <main class="importer">
+  <main class="importer" :inert="busy">
     <input ref="input" type="file" hidden accept=".xlsx,.xls,.csv,.docx,.doc,.txt" @change="pick">
     <template v-if="!source">
       <div class="switcher">
@@ -187,7 +209,7 @@ async function save() {
       </select>
       <div v-if="table" class="import-line">
         <small>{{table.name}} · 表头在第 {{header+1}} 行</small>
-        <button @click="showColumns=!showColumns">{{showColumns ? '收起' : '调整列'}}</button>
+        <button @click="toggleColumns">{{showColumns ? '取消调整' : '调整列'}}</button>
       </div>
       <div v-if="table && showColumns" class="mapping">
         <label>表头行<select v-model="header" @change="columns=table.rows[header].map(()=>'')">
@@ -196,6 +218,7 @@ async function save() {
         <label v-for="(col,i) in table.rows[header]" :key="i">{{col || '第 '+(i+1)+' 列'}}
           <select v-model="columns[i]"><option value="">忽略</option><option v-for="field in fields" :key="field">{{field}}</option></select>
         </label>
+        <p v-if="edited" class="caution">重新识别会替换本次手动修改的题目。</p>
         <button class="primary" @click="extract">按以上列重新识别</button>
       </div>
       <template v-else-if="entries.length">
@@ -233,7 +256,7 @@ async function save() {
     </template>
   </main>
   <footer v-if="entries.length && !showColumns" class="import-footer">
-    <label v-if="issues.length && rows.length"><input v-model="skip" type="checkbox">跳过 {{issues.length}} 条待修正记录，只导入有效题目</label>
+    <label v-if="issues.length && rows.length"><input v-model="skip" :disabled="busy" type="checkbox">跳过 {{issues.length}} 条待修正记录，只导入有效题目</label>
     <button class="primary" :disabled="!canSave" @click="save">{{busy ? '正在保存…' : '确认导入 '+rows.length+' 题'}}</button>
   </footer>
   <dialog ref="dialog" class="edit-question">

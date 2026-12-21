@@ -4,7 +4,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { error, resize, scale } from './study'
 
 if (isTauri()) {
-  void resize(Number(localStorage.getItem('scale')) || 100)
+  void resize()
   const zoom = (direction: number) => {
     if (scale.value) void resize(direction ? scale.value + direction * 5 : 100)
   }

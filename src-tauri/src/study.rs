@@ -142,33 +142,44 @@ pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result
             }
         }
     } else {
-        let c = current(&tx, bank, mode)?;
+        // Validate only the active row here. Aggregate the round once, after the write.
+        let (active, answered): (i64, bool) = tx.query_row(
+            "SELECT question,choice IS NOT NULL FROM rounds
+             WHERE bank=?1 AND mode=?2 AND active=1",
+            params![bank, mode],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         match action {
-            Action::Answer { id, choice } if id == c.id && c.choice.is_none() => {
-                let choices: Vec<String> =
-                    serde_json::from_str(&c.choices).map_err(|_| InvalidQuery)?;
-                if !crate::banks::valid_choice(&c.kind, choices.len(), choice) {
-                    return Err(InvalidQuery);
-                }
-                let changed = tx.execute(
-                    "INSERT INTO attempts(question,choice,correct)
-                     SELECT id,?2,answer=?2 FROM questions
-                     WHERE id=?1 AND bank=?3",
-                    params![id, choice, bank],
+            Action::Answer { id, choice } if id == active && !answered => {
+                let (kind, count, answer): (String, usize, i64) = tx.query_row(
+                    "SELECT kind,json_array_length(choices),answer FROM questions WHERE id=?1 AND bank=?2",
+                    params![id, bank],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )?;
-                if changed != 1 {
+                if !crate::banks::valid_choice(&kind, count, choice) {
                     return Err(InvalidQuery);
                 }
                 tx.execute(
-                    "UPDATE questions SET wrong=answer!=?2 WHERE id=?1",
-                    params![id, choice],
+                    "INSERT INTO attempts(question,choice,correct) VALUES(?1,?2,?3)",
+                    params![id, choice, answer == choice],
+                )?;
+                tx.execute(
+                    "UPDATE questions SET wrong=?2 WHERE id=?1",
+                    params![id, answer != choice],
                 )?;
                 tx.execute(
                     "UPDATE rounds SET choice=?3 WHERE mode=?1 AND bank=?2 AND active=1",
                     params![mode, bank, choice],
                 )?;
             }
-            Action::Finish { id } if id == c.id && c.answered == c.total => {
+            Action::Finish { id } if id == active && answered => {
+                if tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM rounds WHERE mode=?1 AND bank=?2 AND choice IS NULL)",
+                    params![mode, bank],
+                    |r| r.get::<_, bool>(0),
+                )? {
+                    return Err(InvalidQuery);
+                }
                 tx.execute(
                     "DELETE FROM rounds WHERE mode=?1 AND bank=?2",
                     params![mode, bank],
@@ -176,15 +187,17 @@ pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result
                 tx.commit()?;
                 return Ok(None);
             }
-            Action::Jump { id, position } if id == c.id && (1..=c.total).contains(&position) => {
+            Action::Jump { id, position } if id == active => {
                 tx.execute(
                     "UPDATE rounds SET active=0 WHERE mode=?1 AND bank=?2 AND active=1",
                     params![mode, bank],
                 )?;
-                tx.execute(
+                if tx.execute(
                     "UPDATE rounds SET active=1 WHERE mode=?1 AND bank=?2 AND position=?3",
                     params![mode, bank, position],
-                )?;
+                )? != 1 {
+                    return Err(InvalidQuery);
+                }
             }
             _ => return Err(InvalidQuery),
         }
@@ -259,6 +272,23 @@ mod tests {
         assert_eq!(act(&mut db, 2, "ordered", Open)?.unwrap().choice, Some(3));
         remove(&mut db, 2, "题库 B")?;
         assert!(overview(&db)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn daily_counts_use_local_midnight_and_count_each_attempt() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        migrate(&mut db)?;
+        import(&mut db, "跨日统计", &[sample(), sample(), sample()])?;
+        db.execute_batch(
+            "INSERT INTO attempts(question,choice,correct,answered_at) VALUES
+             (1,1,1,unixepoch('now','localtime','start of day','utc')-1),
+             (2,0,0,unixepoch('now','localtime','start of day','utc')),
+             (2,1,1,unixepoch('now','localtime','start of day','+1 day','utc')-1),
+             (2,1,1,unixepoch('now','localtime','start of day','+1 day','utc'));",
+        )?;
+        let s = &overview(&db)?[0];
+        assert_eq!((s.total, s.done, s.today, s.correct), (3, 2, 2, 1));
         Ok(())
     }
 

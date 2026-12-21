@@ -17,17 +17,20 @@ pub struct Summary {
 // The selected bank is always first. Each question contributes only once to its bank.
 pub fn overview(db: &Connection) -> Result<Vec<Summary>> {
     let mut stmt = db.prepare(
-        "WITH history AS (
-            SELECT question, count(*) FILTER(WHERE answered_at>=start) AS today,
-                   count(*) FILTER(WHERE answered_at>=start AND correct) AS right_today
-            FROM attempts CROSS JOIN (SELECT unixepoch('now','localtime','start of day','utc') AS start)
+        "WITH daily AS (
+            SELECT question, count(*) AS today, sum(correct) AS right_today
+            FROM attempts
+            WHERE answered_at >= unixepoch('now','localtime','start of day','utc')
+              AND answered_at < unixepoch('now','localtime','start of day','+1 day','utc')
             GROUP BY question
          )
-         SELECT b.id,b.title,count(*),count(h.question),sum(q.wrong),sum(q.favorite),
+         SELECT b.id,b.title,count(*),
+                sum(EXISTS(SELECT 1 FROM attempts WHERE question=q.id)),
+                sum(q.wrong),sum(q.favorite),
                 coalesce(sum(h.today),0),coalesce(sum(h.right_today),0),
                 EXISTS(SELECT 1 FROM rounds WHERE bank=b.id AND mode='ordered')
          FROM banks b JOIN questions q ON q.bank=b.id
-         LEFT JOIN history h ON h.question=q.id GROUP BY b.id
+         LEFT JOIN daily h ON h.question=q.id GROUP BY b.id
          ORDER BY b.id=(SELECT bank FROM selected) DESC,b.id DESC"
     )?;
     let rows = stmt.query_map([], |r| {

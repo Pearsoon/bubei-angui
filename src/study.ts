@@ -37,23 +37,31 @@ export interface Summary {
   correct: number
   resume: boolean
 }
-export const scale = ref<number | null>(null)
-export const autoNext = ref(localStorage.getItem('autoNext') === 'true')
-export const maxDelay = 3
-const savedDelay = Number(localStorage.getItem('autoNextDelay') ?? 0.8)
-export const autoNextDelay = ref(savedDelay >= 0 ? Math.min(savedDelay, maxDelay) : 0.8)
-watch(autoNextDelay, seconds => localStorage.setItem('autoNextDelay', String(seconds)))
-export function toggleAutoNext() {
-  const enabled = !autoNext.value
-  localStorage.setItem('autoNext', String(enabled))
-  autoNext.value = enabled
-}
 export const error = ref('')
-export async function resize(percent: number) {
+function setting(key: string) {
+  try { return localStorage.getItem(key) }
+  catch { return null }
+}
+function save(key: string, value: number | boolean) {
+  try { localStorage.setItem(key, String(value)) }
+  catch { error.value = '设置仅在本次使用中生效' }
+}
+export const scale = ref<number | null>(null)
+export const autoNext = ref(setting('autoNext') === 'true')
+export const maxDelay = 3
+const savedDelay = Number(setting('autoNextDelay') ?? 0.8)
+export const autoNextDelay = ref(Number.isFinite(savedDelay) && savedDelay >= 0 ? Math.min(savedDelay, maxDelay) : 0.8)
+watch(autoNextDelay, seconds => save('autoNextDelay', seconds))
+export function toggleAutoNext() {
+  autoNext.value = !autoNext.value
+  save('autoNext', autoNext.value)
+}
+export async function resize(percent = Number(setting('scale'))) {
   try {
+    percent = Number.isSafeInteger(percent) && percent > 0 ? Math.min(150, percent) : 100
     scale.value = await invoke<number | null>('window_scale', { percent })
     if (scale.value) {
-      localStorage.setItem('scale', String(scale.value))
+      save('scale', scale.value)
       document.documentElement.style.fontSize = (16 * scale.value / 100) + 'px'
       document.documentElement.classList.add('desktop')
     }

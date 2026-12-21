@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppDialog from './AppDialog.vue'
-import type { Card, SheetItem } from './study'
+import { scale, type Card, type SheetItem } from './study'
 
 const props = defineProps<{ card: Card, states: SheetItem[] }>()
 defineEmits<{ jump: [position: number], close: [] }>()
@@ -66,7 +66,17 @@ async function filter(name: string, byType = false) {
   await nextTick()
   locate()
 }
-onMounted(locate)
+function resize() {
+  // Both rem row height and the dialog's available space can change.
+  panelTop.value = undefined
+  nextTick(locate)
+}
+watch(scale, resize)
+onMounted(() => {
+  locate()
+  window.addEventListener('resize', resize)
+})
+onUnmounted(() => window.removeEventListener('resize', resize))
 </script>
 
 <template>

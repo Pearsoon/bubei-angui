@@ -35,7 +35,7 @@ export function tableEntries(table:Table, first:number, columns:string[]): Entry
   const configured=columns.filter(Boolean)
   if (!configured.includes('题干')) throw Error('请选择对应题干的列')
   if (new Set(configured).size!==configured.length) throw Error('列用途重复，请把多余的列设为忽略')
-  if (configured.includes('选项') && configured.includes('A')) throw Error('请在整列选项和分列选项中选择一种')
+  if (configured.includes('选项') && [...labels].some(c=>configured.includes(c))) throw Error('请在整列选项和分列选项中选择一种')
   for (let i=first+1;i<table.rows.length;i++) {
     const row=table.rows[i]
     if (!row.some(Boolean)) continue
