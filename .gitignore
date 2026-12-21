@@ -15,3 +15,5 @@ src-tauri/gen/android/
 .DS_Store
 
 backups/
+/design/
+/src/handbook.webp

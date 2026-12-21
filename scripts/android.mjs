@@ -1,20 +1,10 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, copyFileSync } from 'node:fs'
-import { resolve, join, delimiter } from 'node:path'
+import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 const env = process.env
 const win = process.platform === 'win32'
-const sdk = resolve('.tools/android/sdk')
-if (win && existsSync(sdk)) {
-  env.ANDROID_HOME = env.ANDROID_SDK_ROOT = sdk
-  env.NDK_HOME = join(sdk, 'ndk/android-ndk-r28c')
-  env.CARGO_HOME = resolve('.tools/cargo')
-  env.RUSTUP_HOME = resolve('.tools/rustup')
-  env.RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-msvc'
-  env.GRADLE_USER_HOME = resolve('.tools/gradle')
-  if (existsSync('D:/JAVA/Java21/bin/java.exe')) env.JAVA_HOME = 'D:/JAVA/Java21'
-  env.PATH = [join(env.CARGO_HOME,'bin'), join(env.JAVA_HOME,'bin'), env.PATH].join(delimiter)
-}
+if (!env.ANDROID_HOME) throw new Error('Set ANDROID_HOME to the Android SDK directory.')
 const run = (exe, ...args) => execFileSync(exe, args, {stdio:'inherit'})
 const tauri = (...args) => run(process.execPath, 'node_modules/@tauri-apps/cli/tauri.js', 'android', ...args)
 const root = 'src-tauri/gen/android'

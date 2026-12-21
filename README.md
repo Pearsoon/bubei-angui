@@ -31,11 +31,11 @@
 ## 视觉资源
 
 - [矢量标志](public/mark.svg) 为应用图标源文件，三端图标位于 `src-tauri/icons`。
-- 「小折」的表情和探头图案使用本地 SVG，源稿在 [小折2](design/小折2/)。首页显示已练过的不同题目数，结算页仅统计本轮。
+- [public](public/) 只保留应用实际引用的标志、表情和探头图案。设计提案和预览图不参与构建。
 
 ## 开发
 
-在本机项目根目录运行 `npm run local:win`，依次构建前端、测试 Rust、编译发布版、生成 NSIS 和便携压缩包。这个辅助脚本依赖项目内被忽略的 `.tools` 工具链和本机的 MinGW，临时映射空闲盘符以兼容中文路径，退出时解除。开发工具和缓存不随安装包分发。
+日常打包可直接使用 GitHub Actions，不需要在本机安装原生编译工具链。只调试页面时，用 Node.js 22 运行 `npm ci` 和 `npm run dev`。
 
 在标准 Tauri 开发环境中使用 Node.js、Rust 及各平台工具链，先运行 `npm ci`：
 
@@ -44,11 +44,11 @@
 | `npm run desktop` | 运行带原生数据库的开发版 |
 | `npm run build` | Vue 类型检查与前端构建；仅打开网页不能调用 SQLite |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib` | 数据库事务、继续练习和复习测试 |
-| `npm run win` | Windows MSVC 环境生成 NSIS 安装包 |
-| `npm run mac` | 在 macOS 环境生成 DMG，尚未验证 |
+| `npm run win` | Windows MSVC 环境生成 NSIS 安装包，再运行 `./scripts/portable.ps1` 生成便携 ZIP |
+| `npm run mac` | 在 macOS 环境生成 DMG |
 | `npm run apk` | 自动初始化、同步小折图标、打包 ARM64 测试版并验证签名，输出到 release |
 
-Android 环境：JDK 21、Android SDK 36、Build Tools 36.0.0、NDK r28c，设置 ANDROID_HOME、NDK_HOME，再运行 `rustup target add aarch64-linux-android`。本机可复用 .tools 内的构建环境。生成的安卓工程不入库，需长期保留的配置在 scripts/android.mjs 中维护。
+Android 环境：JDK 21、Android SDK 36、Build Tools 36.0.0、NDK r28c，设置 ANDROID_HOME、NDK_HOME，再运行 `rustup target add aarch64-linux-android`。生成的安卓工程不入库，需长期保留的配置在 scripts/android.mjs 中维护。
 
 GitHub Actions：推送到 master 分支或推送 v 开头的标签时自动构建，也可在 Actions → Build → Run workflow 手动执行。任务分别生成 Windows 安装包与便携 ZIP、macOS DMG 和 Android APK，在运行页 Artifacts 保留 14 天。macOS 未签名公证。
 

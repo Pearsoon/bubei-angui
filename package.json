@@ -8,7 +8,6 @@
     "build": "vue-tsc --noEmit && vite build",
     "tauri": "tauri",
     "desktop": "tauri dev",
-    "local:win": "powershell.exe -NoProfile -File scripts/local-win.ps1",
     "win": "tauri build --bundles nsis",
     "mac": "tauri build --bundles dmg",
     "apk": "node scripts/android.mjs"
