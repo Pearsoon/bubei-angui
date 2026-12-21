@@ -39,17 +39,37 @@ pub struct Card {
 pub enum Action {
     Open,
     Answer { id: i64, choice: i64 },
-    Favorite { id: i64 },
     Jump { id: i64, position: i64 },
     Finish { id: i64 },
 }
 
-pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<Option<bool>>> {
+pub fn set_favorite(db: &Connection, bank: i64, mode: &str, id: i64, favorite: bool) -> Result<()> {
+    let changed = db.execute(
+        "UPDATE questions SET favorite=?4 WHERE bank=?1 AND id=?3 AND EXISTS (
+             SELECT 1 FROM rounds WHERE bank=?1 AND mode=?2 AND active=1 AND question=?3
+         )",
+        params![bank, mode, id, favorite],
+    )?;
+    if changed != 1 {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct SheetItem {
+    kind: String,
+    correct: Option<bool>,
+}
+
+pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<SheetItem>> {
     let mut stmt = db.prepare(
-        "SELECT r.choice=q.answer FROM rounds r JOIN questions q ON r.question=q.id
+        "SELECT q.kind,r.choice=q.answer FROM rounds r JOIN questions q ON r.question=q.id
          WHERE r.bank=?1 AND r.mode=?2 ORDER BY r.position",
     )?;
-    let rows = stmt.query_map(params![bank, mode], |r| r.get(0))?;
+    let rows = stmt.query_map(params![bank, mode], |r| {
+        Ok(SheetItem { kind: r.get(0)?, correct: r.get(1)? })
+    })?;
     rows.collect()
 }
 
@@ -148,12 +168,6 @@ pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result
                     params![mode, bank, choice],
                 )?;
             }
-            Action::Favorite { id } if id == c.id => {
-                tx.execute(
-                    "UPDATE questions SET favorite=NOT favorite WHERE id=?1",
-                    [id],
-                )?;
-            }
             Action::Finish { id } if id == c.id && c.answered == c.total => {
                 tx.execute(
                     "DELETE FROM rounds WHERE mode=?1 AND bank=?2",
@@ -203,7 +217,7 @@ mod tests {
         assert!(overview(&db)?.is_empty());
         import(&mut db, "题库 A", &[sample(), sample()])?;
         let a = act(&mut db, 1, "ordered", Open)?.unwrap().id;
-        act(&mut db, 1, "ordered", Favorite { id: a })?;
+        set_favorite(&db, 1, "ordered", a, true)?;
         act(&mut db, 1, "ordered", Answer { id: a, choice: 0 })?;
         act(&mut db, 1, "ordered", Jump { id: a, position: 2 })?;
         let mut bad = sample();
@@ -225,7 +239,7 @@ mod tests {
             assert_eq!(act(&mut db, 1, mode, Open)?.unwrap().id, a);
         }
         let id = act(&mut db, 2, "ordered", Open)?.unwrap().id;
-        assert!(act(&mut db, 2, "ordered", Favorite { id: a }).is_err());
+        assert!(set_favorite(&db, 2, "ordered", a, false).is_err());
         assert!(act(&mut db, 2, "ordered", Answer { id, choice: 4 }).is_err());
         assert_eq!(
             act(&mut db, 2, "ordered", Answer { id, choice: 3 })?
@@ -249,10 +263,35 @@ mod tests {
     }
 
     #[test]
+    fn favorite_writes_only_affect_the_current_question() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        migrate(&mut db)?;
+        import(&mut db, "收藏测试", &[sample(), sample()])?;
+        let mode = "ordered";
+        let id = act(&mut db, 1, mode, Open)?.unwrap().id;
+        set_favorite(&db, 1, mode, id, true)?;
+        set_favorite(&db, 1, mode, id, true)?;
+        assert!(current(&db, 1, mode)?.favorite);
+        let next = act(&mut db, 1, mode, Jump { id, position: 2 })?.unwrap();
+        assert!(set_favorite(&db, 1, mode, id, false).is_err());
+        assert!(!next.favorite);
+        let round = act(&mut db, 1, "favorites", Open)?.unwrap();
+        assert_eq!((round.id, round.total), (id, 1));
+        set_favorite(&db, 1, "favorites", id, false)?;
+        assert!(!current(&db, 1, "favorites")?.favorite);
+        assert_eq!(current(&db, 1, mode)?.position, 2);
+        let stats = &overview(&db)?[0];
+        assert_eq!((stats.favorites, stats.today, stats.done), (0, 0, 0));
+        Ok(())
+    }
+
+    #[test]
     fn jumps_preserve_gaps_and_only_submissions_count() -> Result<()> {
         let mut db = Connection::open_in_memory()?;
         migrate(&mut db)?;
-        import(&mut db, "跳题", &[sample(), sample(), sample()])?;
+        let multi = Question { kind: "多选题".into(), answer: 3, ..sample() };
+        let judge = Question { kind: "判断题".into(), ..sample() };
+        import(&mut db, "跳题", &[sample(), multi, judge])?;
         let mode = "ordered";
         let id = act(&mut db, 1, mode, Open)?.unwrap().id;
         assert!(act(&mut db, 1, mode, Jump { id, position: 4 }).is_err());
@@ -266,9 +305,15 @@ mod tests {
         let id = act(&mut db, 1, mode, Jump { id, position: 1 })?.unwrap().id;
         let first = act(&mut db, 1, mode, Answer { id, choice: 1 })?.unwrap();
         assert_eq!((first.answered, first.correct, first.pending), (2, 1, Some(2)));
-        assert_eq!(answer_sheet(&db, 1, mode)?, vec![Some(true), None, Some(false)]);
+        assert_eq!(answer_sheet(&db, 1, mode)?, vec![
+            SheetItem { kind: "单选题".into(), correct: Some(true) },
+            SheetItem { kind: "多选题".into(), correct: None },
+            SheetItem { kind: "判断题".into(), correct: Some(false) },
+        ]);
         act(&mut db, 1, "wrong", Open)?;
-        assert_eq!(answer_sheet(&db, 1, "wrong")?, vec![None]);
+        assert_eq!(answer_sheet(&db, 1, "wrong")?, vec![
+            SheetItem { kind: "判断题".into(), correct: None },
+        ]);
         let id = act(&mut db, 1, mode, Jump { id, position: 2 })?.unwrap().id;
         act(&mut db, 1, mode, Answer { id, choice: 1 })?;
         assert!(act(&mut db, 1, mode, Finish { id })?.is_none());
@@ -315,7 +360,7 @@ mod tests {
             let result = act(&mut db, 1, "ordered", Answer { id, choice: 0 })?.unwrap();
             assert_eq!(result.answer, Some(1));
             assert!(act(&mut db, 1, "ordered", Answer { id, choice: 1 }).is_err());
-            act(&mut db, 1, "ordered", Favorite { id })?;
+            set_favorite(&db, 1, "ordered", id, true)?;
             act(&mut db, 1, "ordered", Jump { id, position: 2 })?;
         }
         {

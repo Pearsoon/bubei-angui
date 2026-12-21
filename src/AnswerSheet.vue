@@ -1,23 +1,37 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import AppDialog from './AppDialog.vue'
-import type { Card } from './study'
+import type { Card, SheetItem } from './study'
 
-const props = defineProps<{ card: Card, states: (boolean | null)[] }>()
+const props = defineProps<{ card: Card, states: SheetItem[] }>()
 defineEmits<{ jump: [position: number], close: [] }>()
+const kinds = ['全部题型', '单选题', '多选题', '判断题']
+const kind = ref(kinds[0])
+const active = ref('全部')
+const items = computed(() => props.states.map(({ kind, correct }, i) => ({
+  number: i + 1, kind,
+  status: correct === null ? '未答' : correct ? '答对' : '答错',
+})))
+const byKind = computed(() => kind.value === kinds[0] ? items.value :
+  items.value.filter(item => item.kind === kind.value))
+const stats = computed(() => {
+  const total = byKind.value.length
+  let correct = 0, answered = 0
+  for (const item of byKind.value) {
+    if (item.status !== '未答') answered++
+    if (item.status === '答对') correct++
+  }
+  return { total, correct, answered }
+})
 const filters = computed(() => [
   { name: '全部', count: null },
-  { name: '答对', count: props.card.correct },
-  { name: '答错', count: props.card.answered - props.card.correct },
-  { name: '未答', count: props.card.total - props.card.answered },
+  { name: '答对', count: stats.value.correct },
+  { name: '答错', count: stats.value.answered - stats.value.correct },
+  { name: '未答', count: stats.value.total - stats.value.answered },
 ])
-const active = ref('全部')
-const items = computed(() => props.states.map((state, i) => ({
-  number: i + 1,
-  status: state === null ? '未答' : state ? '答对' : '答错',
-})))
-const filtered = computed(() => active.value === '全部' ? items.value :
-  items.value.filter(item => item.status === active.value))
+const unfiltered = computed(() => active.value === '全部' && kind.value === kinds[0])
+const filtered = computed(() => active.value === '全部' ? byKind.value :
+  byKind.value.filter(item => item.status === active.value))
 
 // Keep the full scroll height, but mount only the visible rows and a small buffer.
 const viewport = ref<HTMLElement>()
@@ -40,13 +54,14 @@ function locate() {
   el.scrollTop = index < 0 ? 0 : (Math.floor(index / columns) + .5) * rowHeight() - el.clientHeight / 2
   scroll()
 }
-async function filter(name: string) {
+async function filter(name: string, byType = false) {
   // Keep the tabs under the pointer when a short list shrinks the panel.
-  if (active.value === '全部') {
+  if (unfiltered.value) {
     const panel = viewport.value?.closest('dialog')
     if (panel) panelTop.value = panel.getBoundingClientRect().top + 'px'
   }
-  active.value = active.value === name ? '全部' : name
+  if (byType) kind.value = kind.value === name ? kinds[0] : name
+  else active.value = active.value === name ? '全部' : name
   first.value = 0
   await nextTick()
   locate()
@@ -56,12 +71,16 @@ onMounted(locate)
 
 <template>
   <AppDialog class="answer-sheet" heading="答题卡" @close="$emit('close')"
-    :style="{ marginTop: active === '全部' ? undefined : panelTop }">
+    :style="{ marginTop: unfiltered ? undefined : panelTop }">
+    <section class="kinds" aria-label="筛选题型">
+      <button v-for="name in kinds" :key="name" :aria-pressed="kind === name"
+        @click="filter(name, true)">{{ name }}</button>
+    </section>
     <p class="summary">
-      <span>已答 <b>{{ card.answered }}</b> / {{ card.total }}</span>
-      <span>正确率 <b>{{ card.answered ? Math.round(card.correct * 100 / card.answered) + '%' : '—' }}</b></span>
+      <span>已答 <b>{{ stats.answered }}</b> / {{ stats.total }}</span>
+      <span>正确率 <b>{{ stats.answered ? Math.round(stats.correct * 100 / stats.answered) + '%' : '—' }}</b></span>
     </p>
-    <progress :value="card.answered" :max="card.total" aria-label="已答题数"/>
+    <progress :value="stats.answered" :max="stats.total || 1" aria-label="已答题数"/>
     <section class="filters" aria-label="筛选题目">
       <button v-for="item in filters" :key="item.name" :aria-pressed="active === item.name"
         :data-status="item.name" @click="filter(item.name)">
@@ -77,16 +96,23 @@ onMounted(locate)
         gridTemplateColumns: 'repeat(' + columns + ', minmax(0,1fr))'
       }">
         <button v-for="item in visible" :key="item.number" :data-status="item.status"
-          :aria-label="'第' + item.number + '题，' + item.status"
+          :aria-label="'第' + item.number + '题，' + item.kind + '，' + item.status"
           :aria-current="item.number === card.position ? 'step' : undefined"
           @click="$emit('jump', item.number)">{{ item.number }}</button>
       </section>
+      <p v-else-if="!stats.total" role="status">本轮没有{{ kind }}</p>
       <p v-else role="status">暂无{{ active === '答错' ? '错题' : active + '题目' }}</p>
     </section>
   </AppDialog>
 </template>
 
 <style scoped>
+.kinds {
+  flex:none; display:grid; grid-template-columns:repeat(4,1fr);
+  margin:.15rem 0 .65rem; padding:.2rem; border-radius:.5rem; background:#f2f4fa;
+}
+.kinds button { min-height:2.3rem; font-size:.86rem; color:var(--muted); border-radius:.35rem }
+.kinds button[aria-pressed=true] { color:var(--blue); font-weight:600; background:white; box-shadow:0 1px 3px #182e6814 }
 .summary,.filters { flex:none; display:flex; align-items:center; justify-content:space-between }
 .summary { margin:.25rem 0 .55rem }
 .summary b { color:var(--blue); font-size:1.1rem; margin-left:.2rem }

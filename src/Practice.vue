@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { useRoute } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowRight, Bookmark, Check, ChevronLeft, LayoutGrid, X } from '@lucide/vue'
 import AnswerSheet from './AnswerSheet.vue'
 import StudyNumbers from './StudyNumbers.vue'
-import { autoNext, autoNextDelay, error, modes, type Action, type Card, type Mode } from './study'
+import { autoNext, autoNextDelay, error, modes, type Action, type Card, type Mode, type SheetItem } from './study'
 
 const bank = Number(useRoute().params.bank)
 const mode = useRoute().params.mode as Mode
@@ -18,7 +18,19 @@ const label = (index: number) => String.fromCharCode(65 + index)
 const multi = computed(()=>card.value?.kind === '多选题')
 const selected = ref(0)
 const drafts = new Map<number, number>()
-const sheet = ref<(boolean | null)[]>()
+const sheet = shallowRef<SheetItem[]>()
+const pendingFavorites = ref(new Map<number, boolean>())
+const saved = computed(() => card.value ? pendingFavorites.value.get(card.value.id) ?? card.value.favorite : false)
+async function toggleFavorite() {
+  if (!card.value || busy.value || pendingFavorites.value.has(card.value.id)) return
+  const { id, favorite } = card.value
+  pendingFavorites.value.set(id, !favorite)
+  try {
+    await invoke('set_favorite', { bank, mode, id, favorite: !favorite })
+    if (card.value?.id === id) card.value.favorite = !favorite
+  } catch { error.value = '收藏状态未保存，请重试' }
+  finally { pendingFavorites.value.delete(id) }
+}
 const contains = (value:number|null,index:number) => value !== null &&
   (multi.value ? Boolean(value & (1 << index)) : value === index)
 const letters = (value:number) => choices.value.map((_,i)=>contains(value,i) ? label(i) : '').join('')
@@ -35,7 +47,7 @@ async function showSheet() {
   clearTimeout(nextTimer)
   busy.value = true
   try {
-    const states = await invoke<(boolean | null)[]>('answer_sheet', { bank, mode })
+    const states = await invoke<SheetItem[]>('answer_sheet', { bank, mode })
     if (states.length !== card.value.total) throw new Error()
     sheet.value = states
   } catch { error.value = '答题卡读取失败，请重试' }
@@ -61,6 +73,8 @@ async function send(action: Action) {
     const previous = card.value
     card.value = await invoke<Card | null>('practice', { bank, mode, action })
     if (action.type === 'answer' && card.value) {
+      // Answer and bookmark requests can finish in either order.
+      if (previous?.id === card.value.id) card.value.favorite = previous.favorite
       drafts.delete(action.id)
       if (autoNext.value && body.value && card.value.answer === action.choice &&
           card.value.pending !== null && card.value.position < card.value.total) {
@@ -88,20 +102,20 @@ onMounted(() => send({ type: 'open' }))
   <header class="bar">
     <RouterLink to="/" replace aria-label="返回首页"><ChevronLeft /></RouterLink>
     {{modes[mode]}}
-    <button v-if="card" :class="{saved: card?.favorite}" :disabled="busy || !card" :aria-pressed="card?.favorite"
-      aria-label="收藏题目" @click="card && send({type:'favorite',id:card.id})"><Bookmark /></button>
+    <button v-if="card" :class="{saved}" :aria-disabled="busy || pendingFavorites.has(card.id)" :aria-pressed="saved"
+      aria-label="收藏题目" @click="toggleFavorite"><Bookmark /></button>
     <span v-else />
   </header>
   <template v-if="card">
     <main ref="body" class="question">
       <div class="question-meta"><small>{{card.kind}}</small>
         <span>{{card.position}} / {{card.total}}</span>
-        <button class="textlink" :disabled="busy" aria-haspopup="dialog" @click="showSheet"><LayoutGrid/>答题卡</button>
+        <button class="textlink" :aria-disabled="busy" aria-haspopup="dialog" @click="showSheet"><LayoutGrid/>答题卡</button>
       </div>
       <progress :value="card.answered" :max="card.total" aria-label="本轮已答" />
       <h1>{{card.stem}}</h1>
       <button v-for="(choice,index) in choices" :key="index" class="option"
-        :disabled="busy || card.choice !== null"
+        :disabled="card.choice !== null" :aria-busy="busy"
         :aria-pressed="multi ? contains(card.choice ?? selected,index) : undefined"
         :class="{picked:multi && !card.choice && contains(selected,index), correct:contains(card.answer,index),
           incorrect:contains(card.choice,index) && !contains(card.answer,index)}"
@@ -120,10 +134,10 @@ onMounted(() => send({ type: 'open' }))
       </aside>
     </main>
     <footer>
-      <button v-if="card.position > 1" :disabled="busy" @click="jump(card.position - 1)"><ChevronLeft/>上一题</button>
-      <button v-if="multi && card.choice === null" class="primary" :disabled="busy || !selected"
+      <button v-if="card.position > 1" :aria-disabled="busy" @click="jump(card.position - 1)"><ChevronLeft/>上一题</button>
+      <button v-if="multi && card.choice === null" class="primary" :disabled="!selected" :aria-busy="busy"
         @click="send({type:'answer',id:card.id,choice:selected})">提交答案</button>
-      <button v-else class="primary" :disabled="busy || card.choice === null" @click="advance">
+      <button v-else class="primary" :disabled="card.choice === null" :aria-busy="busy" @click="advance">
         {{card.pending === null ? '完成练习' : card.position === card.total && card.choice !== null ? '继续未答' : '下一题'}}<ArrowRight/>
       </button>
     </footer>

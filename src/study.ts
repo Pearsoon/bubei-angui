@@ -5,6 +5,10 @@ export const modes = {
   ordered: '顺序练习', random: '随机练习', wrong: '错题重练', favorites: '我的收藏',
 }
 export type Mode = keyof typeof modes
+export interface SheetItem {
+  kind: string
+  correct: boolean | null
+}
 export interface Card {
   id: number
   correct: number
@@ -21,7 +25,7 @@ export interface Card {
   explanation: string | null
 }
 export type Action = { type: 'open' } | { type: 'answer', id: number, choice: number }
-  | { type: 'jump', id: number, position: number } | { type: 'favorite' | 'finish', id: number }
+  | { type: 'jump', id: number, position: number } | { type: 'finish', id: number }
 export interface Summary {
   id: number
   title: string

@@ -60,7 +60,14 @@ fn remove_bank(db: State<Database>, bank: i64, title: String) -> Result<(), Stri
 }
 
 #[tauri::command]
-fn answer_sheet(db: State<Database>, bank: i64, mode: String) -> Result<Vec<Option<bool>>, String> {
+fn set_favorite(
+    db: State<Database>, bank: i64, mode: String, id: i64, favorite: bool,
+) -> Result<(), String> {
+    db.run(|conn| study::set_favorite(conn, bank, &mode, id, favorite))
+}
+
+#[tauri::command]
+fn answer_sheet(db: State<Database>, bank: i64, mode: String) -> Result<Vec<study::SheetItem>, String> {
     db.run(|conn| study::answer_sheet(conn, bank, &mode))
 }
 
@@ -128,6 +135,7 @@ pub fn run() {
             import_bank,
             select_bank,
             remove_bank,
+            set_favorite,
             answer_sheet,
             practice,
             window_scale
