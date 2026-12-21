@@ -55,16 +55,6 @@ fn select_bank(db: State<Database>, bank: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn rename_bank(
-    db: State<Database>,
-    bank: i64,
-    title: String,
-    new_title: String,
-) -> Result<(), String> {
-    db.run(|conn| banks::rename(conn, bank, &title, &new_title))
-}
-
-#[tauri::command]
 fn remove_bank(db: State<Database>, bank: i64, title: String) -> Result<(), String> {
     db.run(|conn| banks::remove(conn, bank, &title))
 }
@@ -160,7 +150,6 @@ pub fn run() {
             save_template,
             import_bank,
             select_bank,
-            rename_bank,
             remove_bank,
             set_favorite,
             answer_sheet,

@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
-  ListOrdered, Minus, Pencil, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check,
+  ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check,
 } from '@lucide/vue'
 import { autoNext, autoNextDelay, error, maxDelay, resize, scale, toggleAutoNext, type Summary } from './study'
 import AppDialog from './AppDialog.vue'
@@ -21,40 +21,6 @@ const dialog = ref<HTMLDialogElement>()
 const settings = ref(false)
 const delayText = computed(() => autoNextDelay.value === 0 ? '立即' : autoNextDelay.value.toFixed(1) + ' 秒')
 const loadError = ref('')
-const renaming = ref<Summary>()
-const nameInput = ref<HTMLInputElement>()
-const draft = ref('')
-const saving = ref(false)
-const renameError = ref('')
-const newTitle = computed(() => draft.value.trim())
-const nameProblem = computed(() => {
-  if (!newTitle.value) return '请输入题库名称'
-  const name = newTitle.value.toLowerCase()
-  if (banks.value.some(b => b.id !== renaming.value?.id && b.title.toLowerCase() === name))
-    return '已有同名题库，请换个名字'
-  return ''
-})
-async function startRename(bank: Summary) {
-  renaming.value = bank
-  draft.value = bank.title
-  renameError.value = ''
-  await nextTick()
-  nameInput.value?.select()
-}
-async function rename() {
-  const bank = renaming.value
-  const title = newTitle.value
-  if (!bank || saving.value || nameProblem.value || title === bank.title) return
-  renameError.value = ''
-  saving.value = true
-  try {
-    await invoke('rename_bank', { bank: bank.id, title: bank.title, newTitle: title })
-    const updated = banks.value.find(b => b.id === bank.id)
-    if (updated) updated.title = title
-    renaming.value = undefined
-  } catch { renameError.value = '保存失败，请重试' }
-  finally { saving.value = false }
-}
 async function confirmRemoval(bank:Summary) {
   removing.value=bank
   await nextTick()
@@ -105,7 +71,6 @@ function refreshDay() {
 }
 watch(() => route.name, () => {
   settings.value = false
-  renaming.value = undefined
   dialog.value?.close()
   refreshDay()
 })
@@ -172,28 +137,12 @@ onUnmounted(() => document.removeEventListener('visibilitychange', refreshDay))
             <small v-if="b.id===stats.id"><Check/>当前</small>
             <span>已练 {{b.done}} / {{b.total}} 题</span>
             <progress :value="b.done" :max="b.total" aria-label="已练进度"/>
-            <span class="counts">
-              <span><CircleX class="wrong"/>错题 {{b.wrong}}</span>
-              <span><Bookmark class="favorites"/>收藏 {{b.favorites}}</span>
-            </span>
+            <span class="counts"><CircleX class="wrong"/>错题 {{b.wrong}}<Bookmark class="favorites"/>收藏 {{b.favorites}}</span>
           </button>
-          <button class="rename" :disabled="working || saving" title="重命名题库" :aria-label="'重命名题库 '+b.title"
-            aria-haspopup="dialog" @click="startRename(b)"><Pencil/></button>
           <button class="delete" :disabled="working" :aria-label="'删除题库 '+b.title"
             @click="confirmRemoval(b)"><Trash2/></button>
         </article>
       </template>
-      <AppDialog v-if="renaming" heading="重命名题库" @close="renaming=undefined">
-        <form class="rename-form" @submit.prevent="rename">
-          <input ref="nameInput" v-model="draft" autofocus maxlength="60" aria-label="题库名称"
-            placeholder="请输入题库名称" :readonly="saving" @input="renameError=''">
-          <div>
-            <small class="problem" role="status">{{ nameProblem || renameError }}</small>
-            <small>{{ draft.length }}/60</small>
-          </div>
-          <button class="primary" :disabled="saving || !!nameProblem || newTitle===renaming.title">保存</button>
-        </form>
-      </AppDialog>
       <dialog v-if="removing" ref="dialog" aria-labelledby="delete-title" @close="removing=undefined">
         <h2 id="delete-title">删除「{{removing.title}}」？</h2>
         <p>这套题库的 {{removing.total}} 道题、错题、收藏和答题记录将一起删除，无法恢复。</p>
