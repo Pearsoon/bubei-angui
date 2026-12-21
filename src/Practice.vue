@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowRight, Bookmark, Check, ChevronLeft, X } from '@lucide/vue'
 import StudyNumbers from './StudyNumbers.vue'
-import { autoNext, error, modes, type Action, type Card, type Mode } from './study'
+import { autoNext, autoNextDelay, error, modes, type Action, type Card, type Mode } from './study'
 
 const bank = Number(useRoute().params.bank)
 const mode = useRoute().params.mode as Mode
@@ -36,7 +36,7 @@ async function send(action: Action) {
     card.value = await invoke<Card | null>('practice', { bank, mode, action })
     if (action.type === 'answer' && autoNext.value && body.value &&
         card.value?.answer === action.choice && card.value.position < card.value.total) {
-      nextTimer = window.setTimeout(() => send({type:'move', id:action.id, step:1}), 800)
+      nextTimer = window.setTimeout(() => send({type:'move', id:action.id, step:1}), autoNextDelay.value * 1000)
     }
     if (action.type === 'move') {
       selected.value = 0

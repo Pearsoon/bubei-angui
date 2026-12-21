@@ -6,7 +6,7 @@ import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
   ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check,
 } from '@lucide/vue'
-import { autoNext, error, resize, scale, toggleAutoNext, type Summary } from './study'
+import { autoNext, autoNextDelay, error, resize, scale, toggleAutoNext, type Summary } from './study'
 import StudyNumbers from './StudyNumbers.vue'
 import { version } from '../package.json'
 
@@ -123,14 +123,19 @@ onMounted(load)
     </template>
     <template v-else>
       <header>我的
-        <button class="textlink" aria-haspopup="dialog" @click="settings?.showModal()"><Settings/>设置</button>
+        <button class="settings-button" aria-label="设置" aria-haspopup="dialog" @click="settings?.showModal()"><Settings/></button>
       </header>
       <dialog ref="settings" class="settings" aria-labelledby="settings-title">
         <h2 id="settings-title">设置<button class="textlink" @click="settings?.close()">完成</button></h2>
         <button class="row" role="switch" :aria-checked="autoNext" aria-describedby="auto-next-info" @click="toggleAutoNext">
           答对后自动下一题<span aria-hidden="true"></span>
         </button>
-        <p id="auto-next-info">适用于所有题库。答错或做到最后一题时停留在当前页。</p>
+        <p id="auto-next-info">答错或已是最后一题时，停留在当前页。</p>
+        <label v-if="autoNext" class="delay">
+          跳转等待时间<strong aria-hidden="true">{{ autoNextDelay.toFixed(1) }} 秒</strong>
+          <input v-model.number="autoNextDelay" type="range" min="0.1" max="5" step="0.1"
+            :aria-valuetext="autoNextDelay.toFixed(1) + ' 秒'">
+        </label>
       </dialog>
       <div class="identity">
         <img src="/wink.svg" alt="">

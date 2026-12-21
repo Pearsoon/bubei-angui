@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 export const modes = {
   ordered: '顺序练习', random: '随机练习', wrong: '错题重练', favorites: '我的收藏',
@@ -33,6 +33,9 @@ export interface Summary {
 }
 export const scale = ref<number | null>(null)
 export const autoNext = ref(localStorage.getItem('autoNext') === 'true')
+const savedDelay = Number(localStorage.getItem('autoNextDelay'))
+export const autoNextDelay = ref(savedDelay >= 0.1 && savedDelay <= 5 ? savedDelay : 0.8)
+watch(autoNextDelay, seconds => localStorage.setItem('autoNextDelay', String(seconds)))
 export function toggleAutoNext() {
   const enabled = !autoNext.value
   localStorage.setItem('autoNext', String(enabled))
