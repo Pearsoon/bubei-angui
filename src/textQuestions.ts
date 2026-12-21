@@ -42,7 +42,7 @@ export function parseBlock(body:string, source:string, kind='', key=''): Draft {
   }
   const parts = splitChoices(text)
   const stem = parts.stem.trim()
-  const draft:Draft={source,group:'',kind,stem,choices:parts.choices,answer:answer || key,explanation,problem:parts.problem}
+  const draft:Draft={source,kind,stem,choices:parts.choices,answer:answer || key,explanation,problem:parts.problem}
   for (const other of [inlineAnswer,key]) {
     if (!other || norm(other)===norm(draft.answer)) continue
     const a=check(draft).question

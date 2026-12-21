@@ -4,7 +4,7 @@ import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
 import { pasted, readSource, type Source } from './importer'
-import { detect, fields, tableEntries } from './tables'
+import { columnProblem, dataColumns, detect, fieldName, fields, tableEntries } from './tables'
 import { textEntries } from './textQuestions'
 import { check, displayAnswer, kindOf, labels, type Draft, type Entry } from './recognition'
 import { scale } from './study'
@@ -12,7 +12,7 @@ import AppDialog from './AppDialog.vue'
 
 const router = useRouter()
 const input = ref<HTMLInputElement>()
-const customTitle = ref<string>()
+const title = ref('')
 const filename = ref('')
 const notice = ref('')
 const failure = ref('')
@@ -23,31 +23,23 @@ const raw = ref('')
 const source = shallowRef<Source>()
 const sheet = ref(0)
 const table = computed(()=>source.value?.tables[sheet.value])
-const header = ref(0)
+const header = ref(-1)
 const columns = ref<string[]>([])
 const showColumns = ref(false)
+const populated = computed(()=>table.value ? dataColumns(table.value,header.value) : [])
+const mappingError = computed(()=>populated.value.length ? columnProblem(columns.value) : '没有读到数据，请检查起始行或工作表')
+const content = ref<HTMLElement>()
 let applied: { header: number, columns: string[] } | undefined
 const edited = ref(false)
 const entries = shallowRef<Entry[]>([])
-const group = ref('')
-const title = computed({
-  get: () => customTitle.value ?? (group.value || filename.value.replace(/\.[^.]*$/,'')).slice(0,60),
-  set: (name: string) => { customTitle.value = name },
-})
 const duplicate = computed(()=>names.value.includes(title.value.trim().toLowerCase()))
-const groups = computed(()=>{
-  const counts = new Map<string,number>()
-  for (const { draft:d } of entries.value) if (d.group) counts.set(d.group,(counts.get(d.group)||0)+1)
-  return counts
-})
-const scope = computed(()=>group.value ? entries.value.filter(e=>e.draft.group===group.value) : entries.value)
-const rows = computed(()=>scope.value.flatMap(e=>e.question ? [e.question] : []))
+const rows = computed(()=>entries.value.flatMap(e=>e.question ? [e.question] : []))
 const counts = computed(()=>['单选题','多选题','判断题'].map(t=>
   t.slice(0,-1)+' '+rows.value.filter(q=>q.kind===t).length).join('　'))
-const issues = computed(()=>scope.value.filter(e=>e.issue))
-const warnings = computed(()=>scope.value.filter(e=>e.warning))
+const issues = computed(()=>entries.value.filter(e=>e.issue))
+const warnings = computed(()=>entries.value.filter(e=>e.warning))
 const filter = ref<'all'|'issue'|'warning'>('all')
-const list = computed(()=>filter.value==='issue' ? issues.value : filter.value==='warning' ? warnings.value : scope.value)
+const list = computed(()=>filter.value==='issue' ? issues.value : filter.value==='warning' ? warnings.value : entries.value)
 const page = ref(0)
 const size = 5
 const skip = ref(false)
@@ -57,16 +49,14 @@ const edit = ref<Draft>()
 const editIndex = ref(-1)
 const editError = ref('')
 
-const confirmChange = shallowRef<{ message: string, resolve: (ok: boolean) => void }>()
-function allowChange(losesGroup = false) {
+const confirmChange = shallowRef<(ok: boolean) => void>()
+function allowChange() {
   if (confirmChange.value) return false
-  if (!edited.value && !losesGroup) return true
-  const message = (edited.value ? '本次手动修改的题目将丢失。' : '') +
-    (losesGroup ? '新列中找不到所选专业，导入范围将变为全部题目。' : '')
-  return new Promise<boolean>(resolve => { confirmChange.value = { message, resolve } })
+  if (!edited.value) return true
+  return new Promise<boolean>(resolve => { confirmChange.value = resolve })
 }
 function respond(ok: boolean) {
-  confirmChange.value?.resolve(ok)
+  confirmChange.value?.(ok)
   confirmChange.value = undefined
 }
 onBeforeRouteLeave(() => !busy.value && allowChange())
@@ -81,48 +71,53 @@ async function saveTemplate() {
 async function reset() {
   if (!await allowChange()) return
   edited.value=false
-  customTitle.value=undefined
+  title.value=''
   source.value=undefined
   entries.value=[]
   notice.value=failure.value=filename.value=''
   showColumns.value=false
+  applied=undefined
 }
 function show(which:typeof filter.value, p?:number) {
   filter.value=which
   page.value=p ?? 0
   if (p !== undefined) nextTick(()=>preview.value?.scrollIntoView({block:'start'}))
 }
-function changeGroup() {
-  page.value=0
-  filter.value='all'
-  skip.value=false
+function suggestColumns() {
+  failure.value=''
+  const next:string[]=[]
+  for (const col of populated.value) next[col.index]=col.field
+  columns.value=next
 }
-function toggleColumns() {
-  if (showColumns.value && applied) {
-    header.value=applied.header
-    columns.value=[...applied.columns]
-    failure.value=''
-  }
-  showColumns.value=!showColumns.value
+function setStep(mapping:boolean) {
+  showColumns.value=mapping
+  failure.value=''
+  if (content.value) content.value.scrollTop=0
+}
+function back() {
+  if (!source.value) return router.replace('/banks')
+  if (!applied) return reset()
+  header.value=applied.header
+  columns.value=[...applied.columns]
+  setStep(!showColumns.value)
 }
 async function extract() {
   failure.value=''
   if (applied && applied.header===header.value && applied.columns.every((c,i)=>c===columns.value[i])) {
-    showColumns.value=false
+    setStep(false)
     return
   }
   try {
     const parsed=table.value ? tableEntries(table.value,header.value,columns.value) : textEntries(source.value?.text || '')
     if (!parsed.length) throw Error('没有读到题目文字，扫描件请先转成文字')
     if (parsed.length>10000) throw Error('最多导入 10,000 题，请拆分文件')
-    const losesGroup = !!group.value && !parsed.some(e=>e.draft.group===group.value)
-    if (!await allowChange(losesGroup)) return
-    if (losesGroup) group.value=''
-    changeGroup()
+    if (!await allowChange()) return
+    show('all')
+    skip.value=false
     entries.value=parsed
     if (table.value) applied={header:header.value,columns:[...columns.value]}
     edited.value=false
-    showColumns.value=false
+    setStep(false)
   } catch(e) {
     failure.value=(e as Error).message
     showColumns.value=!!table.value
@@ -138,14 +133,13 @@ async function switchSheet(event: Event) {
 }
 function chooseSheet() {
   applied=undefined
-  group.value=''
   edited.value=false
   entries.value=[]
-  showColumns.value=false
+  setStep(!!table.value)
   if (table.value) {
-    const mapping=detect(table.value)
-    columns.value=mapping.columns
-    header.value=mapping.row
+    header.value=detect(table.value).row
+    suggestColumns()
+    return
   }
   return extract()
 }
@@ -155,6 +149,7 @@ async function load(file?:File) {
   notice.value=failure.value=''
   try {
     filename.value=file?.name || '粘贴题库'
+    title.value=filename.value.replace(/\.[^.]*$/,'').slice(0,60)
     const data=file ? await readSource(file) : pasted(raw.value)
     if (!data.tables.length && !data.text.trim()) throw Error('没有读到文字内容，请检查文件或直接粘贴题目')
     source.value=data
@@ -207,10 +202,10 @@ async function save() {
 </script>
 <template>
   <header class="bar">
-    <button :disabled="busy" aria-label="返回" @click="source ? reset() : router.replace('/banks')"><ChevronLeft /></button>
-    {{source ? '核对题库' : '导入题库'}}<span />
+    <button :disabled="busy" aria-label="返回" @click="back"><ChevronLeft /></button>
+    {{showColumns ? '确认每列内容' : source ? '核对题库' : '导入题库'}}<span />
   </header>
-  <main class="importer" :inert="busy">
+  <main ref="content" class="importer" :inert="busy">
     <input ref="input" type="file" hidden accept=".xlsx,.xls,.csv,.docx,.doc,.txt" @change="pick">
     <template v-if="!source">
       <div class="switcher">
@@ -229,7 +224,7 @@ async function save() {
       <h2>可以直接使用原题库</h2>
       <p>Word 和 TXT 支持题号、同行或分行选项、题后答案和解析，也能匹配文末的编号答案。</p>
       <div class="example">1. 下列哪些是偶数？<br>A. 2　 B. 3　 C. 4<br>答案：AC　解析：2 和 4 能被 2 整除。</div>
-      <p>表格支持合并在一列或分列的选项。识别后可选工作表、核对字段，最多 10,000 题。</p>
+      <p>表格会显示每列的内容示例，按示例选择题干、选项和答案。一次最多 10,000 题。</p>
       <button v-if="scale" class="textlink" @click="saveTemplate"><Download/>保存 Excel 模板</button>
       <p v-if="notice" role="status">{{notice}}</p>
       <p class="privacy"><ShieldCheck/>只在本机识别，不上传文件</p>
@@ -237,35 +232,39 @@ async function save() {
     <template v-else>
       <div class="import-line"><small>{{filename}}</small><button @click="reset()">更换</button></div>
       <p v-if="source.notice" class="caution">{{source.notice}}</p>
-      <p v-if="failure" class="problem" role="alert">{{failure}}</p>
+      <p v-if="failure && !showColumns" class="problem" role="alert">{{failure}}</p>
       <select v-if="source.tables.length + Number(!!source.text)>1" :value="sheet" aria-label="选择工作表或正文" @change="switchSheet">
         <option v-if="source.text" :value="-1">Word 正文</option>
         <option v-for="(t,i) in source.tables" :key="i" :value="i">{{t.name}}</option>
       </select>
-      <div v-if="table" class="import-line">
-        <small>{{table.name}} · 表头在第 {{header+1}} 行</small>
-        <button @click="toggleColumns">{{showColumns ? '取消调整' : '调整列'}}</button>
-      </div>
       <div v-if="table && showColumns" class="mapping">
-        <label>表头行<select v-model="header" @change="columns=table.rows[header].map(()=>'')">
-          <option v-for="(row,i) in table.rows.slice(0,50)" :key="i" :value="i">{{i+1}} · {{row.join(' ').slice(0,24)}}</option>
-        </select></label>
-        <label v-for="(col,i) in table.rows[header]" :key="i">{{col || '第 '+(i+1)+' 列'}}
-          <select v-model="columns[i]"><option value="">忽略</option><option v-for="field in fields" :key="field">{{field}}</option></select>
+        <label class="start-row">第一道题
+          <select v-model="header" aria-label="第一道题所在行" @change="suggestColumns">
+            <option v-if="header+1>=table.rows.length" :value="header" disabled>未找到题目</option>
+            <option v-for="(row,i) in table.rows.slice(0,51)" :key="i" :value="i-1">第 {{i+1}} 行 · {{row.filter(Boolean).join(' ').slice(0,32) || '空行'}}</option>
+          </select>
         </label>
-        <button class="primary" @click="extract">按以上列重新识别</button>
+        <p>识别到 {{populated.length}} 列，按示例选择用途，多余的选「忽略」。</p>
+        <label v-for="col in populated" :key="col.index" class="column" :class="{ignored:!columns[col.index]}">
+          <span><b>{{col.letter}} 列</b>{{col.heading}}</span>
+          <select v-model="columns[col.index]" :aria-label="col.letter+' 列内容'" @change="failure=''">
+            <option value="">忽略</option>
+            <option v-for="field in fields" :key="field" :value="field">{{fieldName(field)}}</option>
+          </select>
+          <small v-for="(sample,i) in col.values" :key="i" :title="sample">{{sample}}</small>
+        </label>
       </div>
       <template v-else-if="entries.length">
-        <select v-if="groups.size" v-model="group" aria-label="专业范围" @change="changeGroup">
-          <option value="">全部 {{groups.size}} 个专业 / 分类</option>
-          <option v-for="[name,n] in groups" :key="name" :value="name">{{name}}（{{n}} 行）</option>
-        </select>
+        <div v-if="table" class="import-line">
+          <small>{{table.name}} · 共 {{entries.length}} 题</small>
+          <button @click="back">修改每列内容</button>
+        </div>
         <label class="bank-input">题库名称<input v-model="title" maxlength="60" placeholder="请输入题库名称" :disabled="busy"></label>
         <p v-if="duplicate" class="problem" role="alert">已有同名题库，请换个名字。</p>
         <h2>可导入 {{rows.length}} 题</h2>
         <p>{{counts}}</p>
         <div ref="preview" class="switcher review">
-          <button :class="{on:filter==='all'}" @click="show('all')">全部 {{scope.length}}</button>
+          <button :class="{on:filter==='all'}" @click="show('all')">全部 {{entries.length}}</button>
           <button :class="{on:filter==='issue'}" :disabled="!issues.length" @click="show('issue')">待修正 {{issues.length}}</button>
           <button :class="{on:filter==='warning'}" :disabled="!warnings.length" @click="show('warning')">提醒 {{warnings.length}}</button>
         </div>
@@ -274,7 +273,6 @@ async function save() {
         <article v-for="e in list.slice(page*size,page*size+size)" :key="e.draft.source">
           <div class="import-line"><small>{{e.draft.source}} {{e.question?.kind || e.draft.kind}}</small>
             <button @click="openEditor(e)"><Pencil/>修改</button></div>
-          <p v-if="e.draft.group" class="subject">{{e.draft.group}}</p>
           <b>{{e.draft.stem || '（缺少题干）'}}</b>
           <p v-for="(opt,j) in (e.question?.choices || e.draft.choices)" :key="j">{{labels[j]}}. {{opt}}</p>
           <p class="key">答案：{{e.question ? displayAnswer(e.question) : e.draft.answer || '未识别'}}</p>
@@ -289,12 +287,16 @@ async function save() {
       </template>
     </template>
   </main>
-  <footer v-if="entries.length && !showColumns" class="import-footer">
+  <footer v-if="showColumns" class="import-footer">
+    <p v-if="mappingError || failure" class="problem" role="alert">{{mappingError || failure}}</p>
+    <button class="primary" :disabled="busy || !!mappingError" @click="extract">下一步：核对题目</button>
+  </footer>
+  <footer v-else-if="entries.length" class="import-footer">
     <label v-if="issues.length && rows.length"><input v-model="skip" :disabled="busy" type="checkbox">跳过 {{issues.length}} 条待修正记录，只导入有效题目</label>
     <button class="primary" :disabled="!canSave" @click="save">{{busy ? '正在保存…' : '确认导入 '+rows.length+' 题'}}</button>
   </footer>
   <AppDialog v-if="confirmChange" heading="确认继续？" @close="respond(false)">
-    <p>{{confirmChange.message}}</p>
+    <p>本次手动修改的题目将丢失。</p>
     <div><button @click="respond(false)">取消</button><button class="problem" @click="respond(true)">继续</button></div>
   </AppDialog>
   <dialog ref="dialog" class="edit-question" aria-labelledby="edit-title" @close="edit=undefined">

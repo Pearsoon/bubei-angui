@@ -8,7 +8,6 @@ export interface Question {
 }
 export interface Draft {
   source: string
-  group: string
   kind: string
   stem: string
   choices: string[]

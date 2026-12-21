@@ -303,20 +303,29 @@ p.problem { margin-top:.65rem }
 .import-line { justify-content:space-between; min-height:2.2rem }
 .import-line button { flex:none; font-size:.86rem; font-weight:600; color:var(--blue); min-height:2.2rem }
 .import-line svg { width:.92rem; height:.92rem }
-.importer .bank-input,.importer .mapping label,.edit-question label { display:block; font-size:.89rem; margin-top:.8rem; font-weight:500 }
-.importer .mapping label { display:grid; grid-template-columns:1fr 55%; gap:.6rem; margin:0; align-items:center }
+.importer .bank-input,.edit-question label { display:block; font-size:.89rem; margin-top:.8rem; font-weight:500 }
+.mapping .start-row,.mapping .column { display:grid; align-items:center; margin:0; gap:.2rem .8rem; font-size:.92rem; font-weight:500 }
+.mapping .start-row { grid-template-columns:auto minmax(0,1fr); margin:.4rem 0 .65rem }
+.mapping select { margin:0; padding:.55rem; height:2.7rem; min-width:0; text-overflow:ellipsis }
+.mapping p { margin-bottom:.75rem; font-size:.84rem }
+.mapping .column { grid-template-columns:minmax(0,1fr) 7.5rem; padding:.55rem 0; border-top:1px solid var(--line) }
+.column span,.column small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.column b { margin-right:.65rem }
+.column small { grid-column:1/-1; font-size:.84rem }
+.column select { color:var(--blue); background:#f4f6ff; border-color:transparent; font-weight:600 }
+.column.ignored select { color:var(--muted); background:#f5f6f9; font-weight:400 }
 .importer .bank-input input { margin-top:.4rem; height:2.7rem }
 .importer .review { margin:.8rem 0 .5rem; gap:0 }
 .review button { font-size:.8rem }
 .importer .caution { color:#945806; font-size:.84rem }
 .importer .problem { font-size:.84rem }
 .importer article { padding-top:.35rem }
-.importer .subject { font-size:.82rem; margin:0 0 .45rem }
 .importer article b { display:block; margin:.35rem 0; line-height:1.65 }
 .importer article :is(b,p) { white-space:pre-wrap }
 .importer .key,.edit-question .key { color:var(--blue); font-weight:600 }
 .pager { margin-top:1rem; font-size:.85rem }
 .import-footer { display:block; border-top:1px solid var(--line) }
+.import-footer .problem { margin:0 0 .55rem; font-size:.85rem }
 .import-footer label { font-size:.84rem; padding-bottom:.75rem; line-height:1.6; cursor:pointer }
 .import-footer input { width:1rem; height:1rem; accent-color:var(--blue) }
 .import-footer .primary { width:100% }
