@@ -4,9 +4,9 @@ import { useRouter } from 'vue-router'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
-  ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check,
+  ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check, X,
 } from '@lucide/vue'
-import { autoNext, autoNextDelay, error, resize, scale, toggleAutoNext, type Summary } from './study'
+import { autoNext, autoNextDelay, error, maxDelay, resize, scale, toggleAutoNext, type Summary } from './study'
 import StudyNumbers from './StudyNumbers.vue'
 import { version } from '../package.json'
 
@@ -17,6 +17,7 @@ const working = ref(false)
 const removing = ref<Summary>()
 const dialog = ref<HTMLDialogElement>()
 const settings = ref<HTMLDialogElement>()
+const delayText = computed(() => autoNextDelay.value === 0 ? '立即' : autoNextDelay.value.toFixed(1) + ' 秒')
 const failed = ref(false)
 async function select(bank:number) {
   if (working.value) return
@@ -126,15 +127,18 @@ onMounted(load)
         <button class="settings-button" aria-label="设置" aria-haspopup="dialog" @click="settings?.showModal()"><Settings/></button>
       </header>
       <dialog ref="settings" class="settings" aria-labelledby="settings-title">
-        <h2 id="settings-title">设置<button class="textlink" @click="settings?.close()">完成</button></h2>
-        <button class="row" role="switch" :aria-checked="autoNext" aria-describedby="auto-next-info" @click="toggleAutoNext">
+        <header>
+          <h2 id="settings-title">练习设置</h2>
+          <button aria-label="关闭设置" @click="settings?.close()"><X/></button>
+        </header>
+        <button class="row" role="switch" :aria-checked="autoNext" @click="toggleAutoNext">
           答对后自动下一题<span aria-hidden="true"></span>
         </button>
-        <p id="auto-next-info">答错或已是最后一题时，停留在当前页。</p>
         <label v-if="autoNext" class="delay">
-          跳转等待时间<strong aria-hidden="true">{{ autoNextDelay.toFixed(1) }} 秒</strong>
-          <input v-model.number="autoNextDelay" type="range" min="0.1" max="5" step="0.1"
-            :aria-valuetext="autoNextDelay.toFixed(1) + ' 秒'">
+          跳转时间<strong aria-hidden="true">{{ delayText }}</strong>
+          <input v-model.number="autoNextDelay" type="range" min="0" :max="maxDelay" step="0.1"
+            :aria-valuetext="delayText" :style="{ '--fill': autoNextDelay / maxDelay * 100 + '%' }">
+          <small aria-hidden="true"><span v-for="n in maxDelay + 1" :key="n">{{ n - 1 }} 秒</span></small>
         </label>
       </dialog>
       <div class="identity">

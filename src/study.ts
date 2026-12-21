@@ -33,8 +33,9 @@ export interface Summary {
 }
 export const scale = ref<number | null>(null)
 export const autoNext = ref(localStorage.getItem('autoNext') === 'true')
-const savedDelay = Number(localStorage.getItem('autoNextDelay'))
-export const autoNextDelay = ref(savedDelay >= 0.1 && savedDelay <= 5 ? savedDelay : 0.8)
+export const maxDelay = 3
+const savedDelay = Number(localStorage.getItem('autoNextDelay') ?? 0.8)
+export const autoNextDelay = ref(savedDelay >= 0 ? Math.min(savedDelay, maxDelay) : 0.8)
 watch(autoNextDelay, seconds => localStorage.setItem('autoNextDelay', String(seconds)))
 export function toggleAutoNext() {
   const enabled = !autoNext.value
