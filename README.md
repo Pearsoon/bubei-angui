@@ -44,13 +44,15 @@
 | `npm run desktop` | 运行带原生数据库的开发版 |
 | `npm run build` | Vue 类型检查与前端构建；仅打开网页不能调用 SQLite |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib` | 数据库事务、继续练习和复习测试 |
-| `npm run win` | Windows MSVC 环境生成 NSIS 安装包，再运行 `./scripts/portable.ps1` 生成便携 ZIP |
+| `npm run win` | Windows MSVC 环境一次生成 NSIS 安装包和便携 ZIP，输出到 release |
 | `npm run mac` | 在 macOS 环境生成 DMG |
 | `npm run apk` | 自动初始化、同步小折图标、打包 ARM64 测试版并验证签名，输出到 release |
 
 Android 环境：JDK 21、Android SDK 36、Build Tools 36.0.0、NDK r28c，设置 ANDROID_HOME、NDK_HOME，再运行 `rustup target add aarch64-linux-android`。生成的安卓工程不入库，需长期保留的配置在 scripts/android.mjs 中维护。
 
 GitHub Actions：推送到 master 分支或推送 v 开头的标签时自动构建，也可在 Actions → Build → Run workflow 手动执行。任务分别生成 Windows 安装包与便携 ZIP、macOS DMG 和 Android APK，在运行页 Artifacts 保留 14 天。macOS 未签名公证。
+
+Actions 缓存 npm、Rust 和 Android Gradle 依赖。安卓打包遇到 HTTP 429 时最多再试两次，分别等待 30、60 秒；其他错误直接停止。
 
 APK 使用测试签名。本地复用 .tools/android/debug.keystore，云端默认每次新建，签名不同不能覆盖安装。要覆盖本地测试版，将该文件的 Base64 内容存到仓库 Actions Secret `ANDROID_TEST_KEYSTORE_BASE64`。不要提交密钥或把测试签名用于商店发布。
 
