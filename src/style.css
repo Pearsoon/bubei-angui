@@ -1,0 +1,289 @@
+:root {
+  font: 16px/1.5 "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  color: #17203d;
+  background: white;
+  --blue: #405bf4;
+  --muted: #65708b;
+  --line: #e9edf5;
+  --edge: 1.5rem;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+* { box-sizing: border-box }
+body,h1,h2,p,dl,dd { margin: 0 }
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top);
+  overflow: hidden;
+}
+main { flex: 1; overflow-y: auto; padding: 0 var(--edge) 1.5rem; scrollbar-width: thin }
+button,a {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  touch-action: manipulation;
+  user-select: none;
+  transition: transform .15s ease, background-color .15s ease;
+}
+button { background: none; padding: 0; border: 0 }
+button:disabled { cursor: default; opacity: .42 }
+a:focus-visible,button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+a:active,button:enabled:active { transform: scale(.975) }
+img { display: block; user-select: none }
+svg { width: 1.4rem; height: 1.4rem; flex: none; stroke-width: 2 }
+small { color: var(--muted); font-size: .8125rem; font-weight: 400 }
+h1 { font-size: 1.375rem; line-height: 1.4 }
+h2 { font-size: 1.05rem; margin-bottom: .85rem }
+section { margin-top: 1.35rem }
+header,.row,.bankname,.primary,footer,footer button,.toast,.stepper,.brand span,.readout,
+.book,.identity,.identity p,.question-meta,.result { display: flex; align-items: center; gap: .55rem }
+header { height: 4.65rem; font-weight: 700; font-size: 1.4rem }
+.primary {
+  justify-content: center;
+  height: 3.4rem;
+  border-radius: 2rem;
+  color: white;
+  font-size: 1.05rem;
+  font-weight: 600;
+  background: var(--blue);
+}
+.primary svg { width: 1.2rem }
+.primary:disabled { background: #e5eaff; color: #64759f; opacity: 1 }
+progress {
+  display: block; height: .35rem; width: 100%; border: 0; border-radius: 1rem;
+  background: #edf0ff; overflow: hidden; appearance: none;
+}
+progress::-webkit-progress-bar { background: #edf0ff }
+progress::-webkit-progress-value { background: var(--blue); border-radius: 1rem }
+progress::-moz-progress-bar { background: var(--blue); border-radius: 1rem }
+
+.home { display: flex; flex-direction: column }
+.home > * { flex: none }
+.brand { font-size: 1.25rem }
+.brand img { width: 1.95rem }
+.brand span { margin-left: auto; color: var(--muted); font-size: .8rem; font-weight: 400; gap: .3rem }
+.brand svg,.identity svg { width: 1rem; height: 1rem }
+.hero { margin-top: .7rem }
+.bankname { width: fit-content; justify-content: center; margin: auto; gap: .25rem; font-size: 1.375rem; font-weight: 700; text-align: center }
+.bankname svg { width: 1.1rem; color: #7884a1 }
+.dial {
+  position: relative; width: 13.5rem; aspect-ratio: 1; margin: 3.6rem auto 1.75rem;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .4rem;
+}
+.dial img { position: absolute; width: 39%; top: -24.75%; left: 29.7%; transform: rotate(5deg) }
+.dial svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); fill: white; stroke: #edf0ff; stroke-width: 12 }
+.dial circle+circle { fill: none; stroke: var(--blue); stroke-linecap: round }
+.dial b { position: relative; font: 700 3.55rem/1.05 Arial }
+.dial small { color: inherit; font: 700 1.65rem Arial; margin-left: .18rem }
+.dial span { position: relative; color: var(--muted); font-size: .875rem }
+.shortcuts { display: flex; justify-content: space-between; padding: 1.8rem 0 1.6rem }
+.shortcuts a { display: grid; place-items: center; gap: .5rem; min-width: 3.9rem; font-size: .875rem }
+.shortcuts svg { width: 1.5rem; height: 1.5rem }
+.ordered { color: var(--blue) }
+.random { color: #168978 }
+.wrong { color: #e85b48 }
+.favorites,.saved svg { color: #e9a31b; fill: #ffce45 }
+.daily { margin-top: auto; padding-top: 1.2rem; border-top: 1px solid var(--line) }
+.numbers,nav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr }
+.numbers div { display: flex; align-items: center; flex-direction: column-reverse; gap: .32rem }
+.numbers div+div { border-left: 1px solid var(--line) }
+.numbers dt { font-size: .8rem; color: var(--muted) }
+.numbers dd { font: 700 1.55rem/1.1 Arial }
+nav { border-top: 1px solid var(--line); padding: .5rem 0 calc(.5rem + env(safe-area-inset-bottom)) }
+nav a,.empty { display: flex; flex-direction: column; align-items: center; justify-content: center }
+nav a { font-size: .78rem; gap: .22rem; min-height: 3.35rem; color: #717d96 }
+nav svg { width: 1.5rem; height: 1.5rem }
+nav a.router-link-exact-active { color: var(--blue); font-weight: 600 }
+nav .router-link-exact-active svg { fill: #e4e9ff }
+
+.sheet { border-block: 1px solid var(--line) }
+.identity { display:flex; flex-direction:column; text-align:center }
+.identity img { width: 6.5rem }
+.identity p { color:var(--muted); font-size:.85rem; gap:.25rem }
+.identity { padding: .45rem 0 .25rem }
+.identity p { justify-content: center; margin-top: .34rem }
+.row { min-height: 3.55rem; gap: .75rem; font-size: .98rem; font-weight: 500 }
+.row+.row { border-top: 1px solid var(--line) }
+.row small,.stepper { margin-left: auto }
+.row .lucide-chevron-right { color: #94a3bb; width: 1.12rem }
+.row .lucide-hard-drive { color: var(--blue) }
+.stepper { gap: .2rem; color: var(--blue) }
+.stepper button { min-width: 2.35rem; height: 2.5rem; display: grid; place-items: center }
+.stepper button:nth-child(2) { min-width: 3.1rem; color: #172441; font-variant-numeric: tabular-nums }
+.stepper svg { width: 1.12rem }
+
+.bar { justify-content: space-between; font-size: 1.1rem; height: 4.5rem; padding: 0 .75rem; flex-shrink: 0 }
+.bar a,.bar button,.bar span { display: grid; place-items: center; width: 2.75rem; height: 2.75rem }
+.bar svg { width: 1.5rem; height: 1.5rem }
+.question-meta { justify-content: space-between; margin: .8rem 0; font-size: .9rem; font-weight: 600 }
+.question-meta small { color: var(--blue); font-weight: 600; padding: .3rem .65rem; background: #edf1ff; border-radius: .3rem }
+.question h1 { font-size: 1.25rem; line-height: 1.68; margin: 1.5rem 0 1.35rem; overflow-wrap: anywhere }
+.option {
+  display: flex; align-items: center; text-align: left; gap: .85rem;
+  padding: .65rem 1rem; width: 100%; min-height: 3.6rem;
+  border: 1px solid #e0e5f0; border-radius: .5rem; margin-bottom: .8rem;
+}
+.option span { overflow-wrap: anywhere; min-width: 0 }
+.option:disabled { opacity: 1 }
+.option b {
+  flex: none; display: grid; place-items: center;
+  width: 1.9rem; height: 1.9rem; border-radius: 50%;
+  background: #eff2ff; color: var(--blue); font: 600 .97rem Arial;
+}
+.option svg { margin-left: auto; stroke-width: 2.5; width: 1.25rem }
+.option.correct { --result: #15825c; background: #ebfaf3; color: #086849; border-color: #82d5ba }
+.option.incorrect { --result: #df5447; background: #fff1ef; color: #b3342c; border-color: #f7aa9d }
+.correct b,.incorrect b { background: var(--result); color: #fff }
+aside { margin-top: 1.2rem }
+.result img { width: 2.8rem }
+aside p { margin-top: .45rem; font-size: .94rem; color: #4e5e7c; line-height: 1.8 }
+footer { padding: .75rem var(--edge) calc(1.5rem + env(safe-area-inset-bottom)); gap: .8rem }
+footer button { flex: 1; justify-content: center; height: 3rem; font-weight: 600; color: var(--blue) }
+footer .primary { flex: 2.2 }
+.empty { gap: 1rem; padding-bottom: calc(1.5rem + env(safe-area-inset-bottom)) }
+.empty img { margin-top: auto; width: 8rem }
+.empty .numbers { width: 100%; margin-block: 1rem }
+.empty .primary { flex: none; width: 100%; margin-top: auto }
+.toast {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 5.5rem;
+  background: #253856; color: white; font-size: .9rem; padding: .8rem;
+  width: max-content; max-width: 95%; border-radius: .45rem;
+}
+
+@media (max-width: 379px) {
+  :root:not(.desktop) { --edge: 1.1rem }
+}
+@media (max-width: 345px) {
+  :root:not(.desktop) { font-size: 14px }
+}
+@media (hover:hover) {
+  .option:enabled:hover { border-color: var(--blue); background: #f6f8ff }
+  .shortcuts a:hover,.bankname:hover,.sheet a.row:hover,nav a:hover { color: var(--blue) }
+  .primary:enabled:hover,a.primary:hover { background: #304bdf }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none }
+}
+
+.bankname,.bank-item,.importer,dialog,.question p { overflow-wrap:anywhere }
+.daily h2,.me h2 { display:flex; align-items:center; justify-content:space-between }
+.record-title { max-width:65%; display:flex; align-items:center; font-size:.85rem; font-weight:400; color:var(--blue); overflow-wrap:anywhere }
+.record-title svg { width:1rem }
+.banks { display:flex; flex-direction:column }
+.welcome { margin:auto 0; display:flex; flex-direction:column; align-items:center; gap:1rem; text-align:center; padding:1rem 0 4rem }
+.welcome img { width:9rem }
+.bankname { max-width:100% }
+.bankname span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+:root:not(.desktop) .home {
+  --space: clamp(.45rem, calc(6vh - 2rem), 1.45rem);
+  padding-bottom:var(--space);
+  overscroll-behavior:contain;
+}
+:root:not(.desktop) .home .brand { height:clamp(3rem, 9vh, 4.65rem) }
+.home .hero { flex:1 0 auto; display:flex; flex-direction:column; margin-top:0 }
+.home .bankname { margin:0 auto; min-height:2.75rem }
+.dial-space { flex:1; min-height:11.5rem; display:grid; place-items:center; container-type:size }
+.dial-space .dial {
+  width:10rem;
+  width:min(13.5rem, 77cqh, 86cqw);
+  margin:0;
+  transform:translateY(10%);
+}
+.dial span { font-size:.8rem }
+.dial i { font-style:normal }
+@container (max-height: 13.5rem) {
+  .dial i { display:none }
+}
+.home .shortcuts { padding-block:var(--space, 1.5rem) }
+.home .daily { padding-top:var(--space, 1.2rem) }
+.daily h2 { margin-bottom:var(--space, .85rem) }
+.home .welcome { padding-block:var(--space, 1rem) }
+@container (max-height: 15rem) {
+  .dial b { font-size:2.45rem }
+  .dial small { font-size:1.15rem }
+  .dial span { font-size:.73rem }
+}
+@media (max-height: 625px) {
+  :root:not(.desktop) .home .welcome img { width:6rem }
+  :root:not(.desktop) .daily h2 { font-size:.88rem; margin-bottom:.25rem }
+  :root:not(.desktop) .home .brand { height:2.75rem }
+  :root:not(.desktop) .home .numbers div { gap:0 }
+  :root:not(.desktop) .home .primary { height:2.9rem }
+  :root:not(.desktop) .home .shortcuts a { gap:.2rem }
+}
+.welcome .primary { margin-top:1rem; width:100% }
+.welcome p,.subtle,.importer p,dialog p { font-size:.9rem; color:var(--muted); line-height:1.8 }
+.banks header { flex:none }
+.textlink { display:flex; align-items:center; gap:.3rem; font-size:.94rem; color:var(--blue); font-weight:600; min-height:2.8rem }
+header .textlink { margin-left:auto }
+.textlink svg { width:1.2rem }
+.bank-item { position:relative; margin-top:1rem; border:1px solid #dde3ef; border-radius:1rem }
+.bank-item.current { border-color:#95a7ff; background:#f5f7ff }
+.pick { width:100%; display:grid; text-align:left; grid-template-columns:minmax(0,1fr) auto; gap:.65rem; padding:1.1rem }
+.pick strong { font-size:1.1rem }
+.pick span,.pick progress { grid-column:1/-1 }
+.pick small,.counts { display:flex; align-items:center; gap:.3rem }
+.pick small { color:var(--blue); font-weight:600 }
+.pick svg,.delete svg { width:1.05rem; height:1.05rem }
+.pick span { color:#56617c; font-size:.85rem }
+.counts { padding-top:.35rem }
+.counts svg+svg { margin-left:1rem }
+.delete { width:2.75rem; height:2.75rem; position:absolute; right:.4rem; bottom:.35rem; color:var(--muted) }
+dialog { color:inherit; width:min(21rem,88%); border:0; border-radius:1rem; padding:1.35rem }
+dialog::backdrop { background:#17203d55 }
+dialog div { display:flex; justify-content:flex-end; margin-top:1.2rem; gap:1.5rem }
+dialog button { min-height:2.5rem }
+.filebox { width:100%; padding:1.6rem 1rem; display:grid; place-items:center; gap:.5rem; border-radius:1rem; border:1px dashed #98aaff; color:var(--blue); background:#f5f7ff }
+.filebox svg { width:2rem; height:2rem; stroke-width:1.7 }
+.filebox b { min-width:0 }
+.importer h2,.importer label { display:block; margin:1.65rem 0 .6rem; font-size:1.05rem; font-weight:bold }
+.importer label input { margin-top:.65rem; width:100%; height:3rem; padding:0 .8rem; font-family:inherit; font-size:1rem; border:1px solid #d8deec; border-radius:.5rem; color:inherit; outline-color:var(--blue) }
+.example { padding:.85rem .5rem; background:#f3f5fb; border-radius:.5rem; margin:.9rem 0; text-align:center; font-size:.84rem }
+.importer .textlink { margin-top:.65rem }
+.privacy { display:flex; align-items:center; gap:.4rem; margin-top:1.5rem }
+.privacy svg { width:1rem }
+.problem,.importer .problem,.delete:hover { color:#bb3e31 }
+p.problem { margin-top:.65rem }
+.importer article,.issue { margin-top:.8rem; padding-top:.8rem; border-top:1px solid var(--line); font-size:.94rem }
+.option.picked { background:#eff2ff; border-color:var(--blue) }
+.picked b { background:var(--blue); color:white }
+.question h1,.option span,aside p { white-space:pre-wrap }
+
+.switcher,.import-line,.import-line button,.switcher button,.import-footer label { display:flex; align-items:center; gap:.4rem }
+.switcher { background:#f1f4fc; border-radius:.8rem; padding:.25rem; margin:.3rem 0 1.1rem }
+.switcher button { font-size:.92rem; flex:1; justify-content:center; height:2.55rem; color:var(--muted); border-radius:.6rem }
+.switcher .on { color:var(--blue); background:white; font-weight:600 }
+.switcher svg { width:1.1rem }
+.importer .example { text-align:left; color:#475573; line-height:1.8; padding:.8rem 1rem }
+.importer :is(select,textarea),.edit-question :is(input,select,textarea) {
+  display:block; width:100%; background:white; padding:.7rem; font:inherit; font-size:.92rem; color:inherit;
+  border:1px solid #d8deec; border-radius:.55rem; outline-color:var(--blue); resize:vertical; margin:.4rem 0;
+}
+.importer .paste { height:11rem; margin-bottom:1rem }
+.importer .primary { width:100% }
+.import-line { justify-content:space-between; min-height:2.2rem }
+.import-line button { flex:none; font-size:.86rem; font-weight:600; color:var(--blue); min-height:2.2rem }
+.import-line svg { width:.92rem; height:.92rem }
+.importer .bank-input,.importer .mapping label,.edit-question label { display:block; font-size:.89rem; margin-top:.8rem; font-weight:500 }
+.importer .mapping label { display:grid; grid-template-columns:1fr 55%; gap:.6rem; margin:0; align-items:center }
+.importer .bank-input input { margin-top:.4rem; height:2.7rem }
+.importer .review { margin:.8rem 0 .5rem; gap:0 }
+.review button { font-size:.8rem }
+.importer .caution { color:#945806; font-size:.84rem }
+.importer .problem { font-size:.84rem }
+.importer article { padding-top:.35rem }
+.importer .subject { font-size:.82rem; margin:0 0 .45rem }
+.importer article b { display:block; margin:.35rem 0; line-height:1.65 }
+.importer article :is(b,p) { white-space:pre-wrap }
+.importer .key,.edit-question .key { color:var(--blue); font-weight:600 }
+.pager { margin-top:1rem; font-size:.85rem }
+.import-footer { display:block; border-top:1px solid var(--line) }
+.import-footer label { font-size:.84rem; padding-bottom:.75rem; line-height:1.6; cursor:pointer }
+.import-footer input { width:1rem; height:1rem; accent-color:var(--blue) }
+.import-footer .primary { width:100% }
+.edit-question { max-height:90%; padding:1rem 1.2rem; width:min(23rem,93%) }
+.edit-question form>div { position:sticky; bottom:-1rem; background:white; margin-top:.5rem; padding:.4rem 0 }

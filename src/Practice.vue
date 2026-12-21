@@ -1,0 +1,98 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { invoke } from '@tauri-apps/api/core'
+import { ArrowRight, Bookmark, Check, ChevronLeft, X } from '@lucide/vue'
+import StudyNumbers from './StudyNumbers.vue'
+import { error, modes, type Action, type Card, type Mode } from './study'
+
+const bank = Number(useRoute().params.bank)
+const mode = useRoute().params.mode as Mode
+const card = ref<Card | null>(null)
+const finished = ref<Card>()
+const busy = ref(false)
+const message = ref('')
+const choices = computed<string[]>(() => card.value ? JSON.parse(card.value.choices) : [])
+const label = (index: number) => String.fromCharCode(65 + index)
+const multi = computed(()=>card.value?.kind === '多选题')
+const selected = ref(0)
+const contains = (value:number|null,index:number) => value !== null &&
+  (multi.value ? Boolean(value & (1 << index)) : value === index)
+const letters = (value:number) => choices.value.map((_,i)=>contains(value,i) ? label(i) : '').join('')
+function choose(index:number) {
+  if (!card.value || busy.value || card.value.choice !== null) return
+  if (multi.value) selected.value ^= (1 << index)
+  else void send({type:'answer',id:card.value.id,choice:index})
+}
+const body = ref<HTMLElement>()
+async function send(action: Action) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const previous = card.value
+    card.value = await invoke<Card | null>('practice', { bank, mode, action })
+    if (action.type === 'move') {
+      selected.value = 0
+      if (!card.value && previous) finished.value = previous
+      if (body.value) body.value.scrollTop = 0
+    }
+    if (!card.value) message.value = action.type === 'move' ? '本轮练习已完成' :
+      mode === 'wrong' ? '暂无错题' : '还没有收藏题目'
+  } catch {
+    error.value = '操作失败，请重试'
+    if (!card.value) message.value = '无法打开练习'
+  } finally { busy.value = false }
+}
+onMounted(() => send({ type: 'open' }))
+</script>
+
+<template>
+  <header class="bar">
+    <RouterLink to="/" replace aria-label="返回首页"><ChevronLeft /></RouterLink>
+    {{modes[mode]}}
+    <button v-if="card" :class="{saved: card?.favorite}" :disabled="busy || !card" :aria-pressed="card?.favorite"
+      aria-label="收藏题目" @click="card && send({type:'favorite',id:card.id})"><Bookmark /></button>
+    <span v-else />
+  </header>
+  <template v-if="card">
+    <main ref="body" class="question">
+      <div class="question-meta"><small>{{card.kind}}</small>
+        <span>{{card.position}} / {{card.total}}</span>
+      </div>
+      <progress :value="card.position" :max="card.total" aria-label="本轮进度" />
+      <h1>{{card.stem}}</h1>
+      <button v-for="(choice,index) in choices" :key="index" class="option"
+        :disabled="busy || card.choice !== null"
+        :aria-pressed="multi ? contains(card.choice ?? selected,index) : undefined"
+        :class="{picked:multi && !card.choice && contains(selected,index), correct:contains(card.answer,index),
+          incorrect:contains(card.choice,index) && !contains(card.answer,index)}"
+        @click="choose(index)">
+        <b>{{label(index)}}</b><span>{{choice}}</span>
+        <Check v-if="contains(card.answer,index)"/><X v-else-if="contains(card.choice,index)"/>
+      </button>
+      <aside v-if="card.answer !== null" aria-live="polite">
+        <div class="result">
+          <img :src="card.answer === card.choice ? '/correct.svg' : '/think.svg'" alt="">
+          <b v-if="card.answer === card.choice">回答正确</b>
+          <b v-else>正确答案：{{letters(card.answer)}}</b>
+        </div>
+        <p v-if="multi && card.choice !== null && card.choice !== card.answer">你的选择：{{letters(card.choice)}}</p>
+        <p>{{card.explanation}}</p>
+      </aside>
+    </main>
+    <footer>
+      <button v-if="card.position > 1" :disabled="busy" @click="send({type:'move',id:card.id,step:-1})"><ChevronLeft/>上一题</button>
+      <button v-if="multi && card.choice === null" class="primary" :disabled="busy || !selected"
+        @click="send({type:'answer',id:card.id,choice:selected})">提交答案</button>
+      <button v-else class="primary" :disabled="busy || card.choice === null" @click="send({type:'move',id:card.id,step:1})">
+        {{card.position === card.total ? '完成练习' : '下一题'}}<ArrowRight/>
+      </button>
+    </footer>
+  </template>
+  <main v-else class="empty">
+    <img :src="finished ? '/correct.svg' : '/focus.svg'" alt="">
+    <h1>{{message || '正在加载…'}}</h1>
+    <StudyNumbers v-if="finished" :count="finished.total" :correct="finished.correct" />
+    <RouterLink v-if="message" class="primary" replace to="/">返回首页</RouterLink>
+  </main>
+</template>

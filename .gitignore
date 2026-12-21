@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.tools/
+release/
+src-tauri/target/
+src-tauri/gen/schemas/
+src-tauri/gen/android/
+.env*
+*.p12
+*.pem
+*.idsig
+*.jks
+*.keystore
+*.sqlite*
+.DS_Store
+
+backups/

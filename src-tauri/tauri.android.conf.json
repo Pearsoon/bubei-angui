@@ -1,0 +1,10 @@
+{
+  "app": {
+    "windows": [{ "label": "main", "title": "不背安规", "fullscreen": false }]
+  },
+  "bundle": {
+    "android": {
+      "minSdkVersion": 26
+    }
+  }
+}

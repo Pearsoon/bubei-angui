@@ -1,0 +1,160 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import {
+  ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
+  ListOrdered, Minus, Plus, ShieldCheck, Shuffle, Trash2, FileUp, Check,
+} from '@lucide/vue'
+import { error, resize, scale, type Summary } from './study'
+import StudyNumbers from './StudyNumbers.vue'
+import { version } from '../package.json'
+
+const router = useRouter()
+const banks = ref<Summary[]>([])
+const stats = computed<Summary | undefined>(()=>banks.value[0])
+const working = ref(false)
+const removing = ref<Summary>()
+const dialog = ref<HTMLDialogElement>()
+const failed = ref(false)
+async function select(bank:number) {
+  if (working.value) return
+  working.value = true
+  try {
+    await invoke('select_bank',{bank})
+    await router.replace('/')
+  } catch { error.value = '无法切换题库，请重试' }
+  finally { working.value = false }
+}
+async function remove() {
+  if (working.value || !removing.value) return
+  working.value = true
+  try {
+    await invoke('remove_bank',{bank:removing.value.id,title:removing.value.title})
+    dialog.value?.close()
+    await load()
+  } catch { dialog.value?.close(); error.value = '删除失败，请重试' }
+  finally { working.value = false }
+}
+const loading = ref(true)
+const progress = computed(() => stats.value ? Math.round(stats.value.done / stats.value.total * 100) : 0)
+const shortcuts = [
+  { mode: 'ordered', icon: ListOrdered, title: '顺序练习' },
+  { mode: 'random', icon: Shuffle, title: '随机练习' },
+  { mode: 'wrong', icon: CircleX, title: '错题本' },
+  { mode: 'favorites', icon: Bookmark, title: '收藏夹' },
+] as const
+async function load() {
+  loading.value = true
+  try { banks.value = await invoke<Summary[]>('overview'); failed.value = false }
+  catch { failed.value = true; error.value = isTauri() ? '题库读取失败' : '请从桌面或手机应用打开本地题库' }
+  finally { loading.value = false }
+}
+onMounted(load)
+</script>
+
+<template>
+  <main v-if="!loading && !failed" :class="String($route.name)">
+    <template v-if="$route.name === 'home'">
+      <header class="brand">
+        <img src="/mark.svg" alt="">不背安规
+        <span><ShieldCheck />本地离线</span>
+      </header>
+      <section v-if="stats" class="hero">
+        <RouterLink class="bankname" to="/banks"><span>{{ stats.title }}</span><ChevronDown /></RouterLink>
+        <div class="dial-space"><div class="dial">
+          <img src="/peek.svg" alt="" draggable="false">
+          <svg viewBox="0 0 202 202" aria-hidden="true">
+            <circle cx="101" cy="101" r="95" />
+            <circle v-if="stats.done" cx="101" cy="101" r="95" pathLength="100"
+              :stroke-dasharray="(stats.done / stats.total * 100) + ' 100'" />
+          </svg>
+          <b>{{ progress }}<small>%</small></b>
+          <span><i>已练 </i>{{ stats.done }} / {{ stats.total }} 题</span>
+        </div></div>
+        <RouterLink class="primary" :to="'/practice/'+stats.id+'/ordered'">
+          {{ stats.resume ? '继续练习' : '开始练习' }}<ArrowRight />
+        </RouterLink>
+      </section>
+      <div v-if="stats" class="shortcuts">
+        <RouterLink v-for="s in shortcuts" :key="s.mode" :to="'/practice/' + stats.id + '/' + s.mode">
+          <component :is="s.icon" :class="s.mode"/>{{ s.title }}
+        </RouterLink>
+      </div>
+      <section v-if="stats" class="daily">
+        <h2>今日学习 <small>当前题库</small></h2>
+        <StudyNumbers :count="stats.today" :correct="stats.correct" />
+      </section>
+      <div v-else class="welcome">
+        <img src="/wink.svg" alt="">
+        <h1>导入你的第一套题库</h1>
+        <p>支持 Word、TXT、Excel 和 CSV<br>每套题库单独记录进度、错题和收藏</p>
+        <RouterLink class="primary" to="/import"><FileUp/>导入题库</RouterLink>
+      </div>
+    </template>
+    <template v-else-if="$route.name === 'banks'">
+      <header>我的题库
+        <RouterLink to="/import" class="textlink"><Plus/>导入题库</RouterLink>
+      </header>
+      <div v-if="!stats" class="welcome">
+        <img src="/focus.svg" alt=""><h1>还没有题库</h1>
+        <p>从本机选文件，或粘贴文字识别</p>
+        <RouterLink class="primary" to="/import"><FileUp/>导入题库</RouterLink>
+      </div>
+      <template v-else>
+        <p class="subtle">选择题库后，练习和学习记录会一起切换。</p>
+        <article v-for="b in banks" :key="b.id" class="bank-item" :class="{current:b.id===stats.id}">
+          <button class="pick" :disabled="working" @click="select(b.id)">
+            <strong>{{b.title}}</strong>
+            <small v-if="b.id===stats.id"><Check/>当前</small>
+            <span>已练 {{b.done}} / {{b.total}} 题</span>
+            <progress :value="b.done" :max="b.total" aria-label="已练进度"/>
+            <span class="counts"><CircleX class="wrong"/>错题 {{b.wrong}}<Bookmark class="favorites"/>收藏 {{b.favorites}}</span>
+          </button>
+          <button class="delete" :aria-label="'删除题库 '+b.title" @click="removing=b;dialog?.showModal()"><Trash2/></button>
+        </article>
+      </template>
+      <dialog ref="dialog" aria-labelledby="delete-title">
+        <h2 id="delete-title">删除「{{removing?.title}}」？</h2>
+        <p>这套题库的 {{removing?.total}} 道题、错题、收藏和答题记录将一起删除，无法恢复。</p>
+        <div><button @click="dialog?.close()">取消</button><button :disabled="working" class="problem" @click="remove">确认删除</button></div>
+      </dialog>
+    </template>
+    <template v-else>
+      <header>我的</header>
+      <div class="identity">
+        <img src="/wink.svg" alt="">
+        <div><h1>不背安规</h1><p><ShieldCheck/>本地离线 · v{{version}}</p></div>
+      </div>
+      <section v-if="stats">
+        <h2>学习记录<RouterLink to="/banks" class="record-title">{{stats.title}}<ChevronRight /></RouterLink></h2>
+        <div class="sheet">
+          <RouterLink class="row" :to="'/practice/'+stats.id+'/wrong'"><CircleX class="wrong"/>错题本<small>{{stats.wrong}} 题</small><ChevronRight /></RouterLink>
+          <RouterLink class="row" :to="'/practice/'+stats.id+'/favorites'"><Bookmark class="favorites"/>收藏夹<small>{{stats.favorites}} 题</small><ChevronRight /></RouterLink>
+        </div>
+      </section>
+      <section v-if="scale">
+        <h2>显示</h2>
+        <div class="sheet">
+          <div class="row">窗口缩放
+            <div class="stepper">
+              <button aria-label="缩小" :disabled="scale <= 75" @click="resize(scale-5)"><Minus /></button>
+              <button title="恢复默认大小" @click="resize(100)">{{scale}}%</button>
+              <button aria-label="放大" :disabled="scale >= 150" @click="resize(scale+5)"><Plus /></button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section>
+        <h2>数据与隐私</h2>
+        <div class="sheet">
+          <div class="row"><HardDrive />存储位置<small>仅本机</small></div>
+        </div>
+      </section>
+    </template>
+  </main>
+  <main v-else class="empty">
+    <img src="/focus.svg" alt="">{{loading ? '正在打开题库…' : '未能打开本地题库'}}
+    <button v-if="!loading" class="primary" @click="load">重新加载</button>
+  </main>
+</template>

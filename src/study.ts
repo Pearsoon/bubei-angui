@@ -1,0 +1,45 @@
+import { invoke } from '@tauri-apps/api/core'
+import { ref } from 'vue'
+
+export const modes = {
+  ordered: '顺序练习', random: '随机练习', wrong: '错题重练', favorites: '我的收藏',
+}
+export type Mode = keyof typeof modes
+export interface Card {
+  id: number
+  correct: number
+  position: number
+  total: number
+  kind: string
+  stem: string
+  choices: string
+  favorite: boolean
+  choice: number | null
+  answer: number | null
+  explanation: string | null
+}
+export type Action = { type: 'open' } | { type: 'answer', id: number, choice: number }
+  | { type: 'move', id: number, step: number } | { type: 'favorite', id: number }
+export interface Summary {
+  id: number
+  title: string
+  total: number
+  done: number
+  wrong: number
+  favorites: number
+  today: number
+  correct: number
+  resume: boolean
+}
+export const scale = ref<number | null>(null)
+export const error = ref('')
+export async function resize(percent: number) {
+  try {
+    scale.value = await invoke<number | null>('window_scale', { percent })
+    if (scale.value) {
+      localStorage.setItem('scale', String(scale.value))
+      document.documentElement.style.fontSize = (16 * scale.value / 100) + 'px'
+      document.documentElement.classList.add('desktop')
+    }
+  } catch { error.value = '窗口调整失败' }
+}

@@ -1,0 +1,64 @@
+# 不背安规 · 0.3.1
+
+面向 Windows、Android、macOS 的本地刷题框架。Vue 3 与 TypeScript 共用一套竖屏页面，Tauri 2 调用 Rust，SQLite 存储题目和答题记录。不需要账号或业务服务器。
+
+## 在本机试用
+
+- 直接启动 `release/portable/bubei-angui.exe`。复制到另一台电脑时解压整个 `release/bubei-angui-windows-x64.zip`，不要单独拿走 EXE。
+- 安装版位于 `release/*-setup.exe`。两个版本都需要系统已有 WebView2 运行时，安装包不包含该运行时。
+- 便携版通过同目录 `portable.flag` 识别，数据在 `data/study.sqlite3`。安装版使用系统应用本地目录（Windows 为 `%LOCALAPPDATA%/app.bubei.angui/`），两份记录独立。备份时先关闭应用。
+- 电脑内容区基准 400 × 800，按工作区上限缩小。使用「我的」里的加减按钮或 Ctrl + 滚轮缩放，Ctrl + 0 恢复默认比例。
+
+## 本地题库
+
+- 新装没有预置题。旧版已有的题库及答题记录会原样迁移，升级前请关闭旧版本并备份数据库，升级后勿用旧程序打开新版数据库。
+- 从「题库 → 导入题库」选择本地文件或粘贴文字。仅在本机按规则识别，不调用云端服务。单文件最多 10 MB，一次最多 10,000 题。可改名、分页核对、筛选提醒与待修正记录。修改只影响本次导入，不改源文件。缺少答案等问题需修正或勾选跳过；重复选项按原答案字母保留。导入成功自动选中新题库，重名需改名。
+- Excel（.xls、.xlsx）、CSV 和粘贴的制表符表格：支持选择工作表、识别表头和手动调整列对应关系。可以选择单个专业或把所有专业合成一套；专业筛选只用于本次导入。每行一题，选项可从 A 到 H 分列，也可放在同一个「选项」单元格，例如 A. 甲,B. 乙。支持单选、多选、判断及可选解析。答案示例 B、AC、对，也支持与选项对应的完整文字。桌面端可保存 Excel 模板。
+- 文字版 Word（.docx 正文、带表头的表格，.doc 常用二进制正文）、TXT、粘贴：建议每题另起一行并带题号。支持同行或分行选项、括号内答案、题后答案与解析、文末按题号匹配的答案表。图片或扫描件不做 OCR，未提供的解析不会生成。未识别的特殊排版可直接复制正文调整后粘贴。
+- 示例：
+
+    1. 哪些是偶数？
+
+    A. 2  B. 3  C. 4
+
+    答案：AC
+
+    解析：2 和 4 能被 2 整除。
+
+- 每套题库的顺序续练、随机练习、收藏、错题、已练数和每日统计独立。答错自动加入错题本，再答对后移出。今日统计按本地日期累计每次提交。点击题库旁的删除按钮并二次确认会永久删除该库及其全部记录。
+- 尚未实现组卷考试、备份恢复及跨端迁移。
+
+## 视觉资源
+
+- [矢量标志](public/mark.svg) 为应用图标源文件，三端图标位于 `src-tauri/icons`。
+- 「小折」的表情和探头图案使用本地 SVG，源稿在 [小折2](design/小折2/)。首页显示已练过的不同题目数，结算页仅统计本轮。
+
+## 开发
+
+在本机项目根目录运行 `npm run local:win`，依次构建前端、测试 Rust、编译发布版、生成 NSIS 和便携压缩包。这个辅助脚本依赖项目内被忽略的 `.tools` 工具链和本机的 MinGW，临时映射空闲盘符以兼容中文路径，退出时解除。开发工具和缓存不随安装包分发。
+
+在标准 Tauri 开发环境中使用 Node.js、Rust 及各平台工具链，先运行 `npm ci`：
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm run desktop` | 运行带原生数据库的开发版 |
+| `npm run build` | Vue 类型检查与前端构建；仅打开网页不能调用 SQLite |
+| `cargo test --manifest-path src-tauri/Cargo.toml --lib` | 数据库事务、继续练习和复习测试 |
+| `npm run win` | Windows MSVC 环境生成 NSIS 安装包 |
+| `npm run mac` | 在 macOS 环境生成 DMG，尚未验证 |
+| `npm run apk` | 自动初始化、同步小折图标、打包 ARM64 测试版并验证签名，输出到 release |
+
+Android 环境：JDK 21、Android SDK 36、Build Tools 36.0.0、NDK r28c，设置 ANDROID_HOME、NDK_HOME，再运行 `rustup target add aarch64-linux-android`。本机可复用 .tools 内的构建环境。生成的安卓工程不入库，需长期保留的配置在 scripts/android.mjs 中维护。
+
+GitHub Actions：推送到 master 分支或推送 v 开头的标签时自动构建，也可在 Actions → Build → Run workflow 手动执行。任务分别生成 Windows 安装包与便携 ZIP、macOS DMG 和 Android APK，在运行页 Artifacts 保留 14 天。macOS 未签名公证。
+
+APK 使用测试签名。本地复用 .tools/android/debug.keystore，云端默认每次新建，签名不同不能覆盖安装。要覆盖本地测试版，将该文件的 Base64 内容存到仓库 Actions Secret `ANDROID_TEST_KEYSTORE_BASE64`。不要提交密钥或把测试签名用于商店发布。
+
+## 代码入口
+
+- `src/App.vue`、`src/Home.vue`、`src/Practice.vue`：导航、首页和练习界面。
+- `src/Import.vue`、`src/importer.ts`：文件解析与预览。识别逻辑位于 src/office.ts、src/tables.ts、src/textQuestions.ts 和 src/recognition.ts。
+- `src-tauri/src/banks.rs`：题库管理和统计。
+- `src-tauri/src/lib.rs`：本地目录、桌面缩放、Tauri 命令。
+- `src-tauri/src/study.rs`：判分、练习轮次、进度、统计与测试。
+- `src-tauri/src/init.sql`：首次启动的基础表结构；`src-tauri/src/v2.sql` 为多题库迁移。已有数据库通过 user_version 判断版本，后续改表时需追加迁移，不能仅修改初始化脚本。
