@@ -109,7 +109,7 @@ async fn import_bank(
         if offset == 0 {
             batch.clear();
         }
-        if batch.len() != offset || offset + rows.len() > 10_000 {
+        if batch.len() != offset || rows.is_empty() || rows.len() > 1024 || offset + rows.len() > 10_000 {
             batch.clear();
             return Err("题目数量异常，请拆分后导入");
         }

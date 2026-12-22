@@ -202,10 +202,19 @@ async function save() {
   failure.value=''
   try {
     const rows=review.value.rows
-    const batch=256
-    for (let offset=0; offset<rows.length; offset+=batch) {
+    // Bound both round trips and message size for long explanations.
+    for (let offset=0; offset<rows.length;) {
+      let end=offset, chars=0
+      while (end<rows.length && end-offset<1024) {
+        const q=rows[end]
+        const size=q.stem.length+q.explanation.length+q.choices.reduce((n,s)=>n+s.length,0)
+        if (end>offset && chars+size>192*1024) break
+        chars+=size
+        end++
+      }
       await invoke('import_bank',{title:title.value.trim(),offset,
-        rows:rows.slice(offset,offset+batch),complete:offset+batch>=rows.length})
+        rows:rows.slice(offset,end),complete:end===rows.length})
+      offset=end
     }
     edited.value=false
   } catch {
