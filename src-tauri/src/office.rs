@@ -4,6 +4,7 @@ use std::io::{Cursor, Read};
 
 const LIMIT: usize = 10 * 1024 * 1024;
 const INVALID: &str = "文档格式异常或已加密";
+const CHECK_FORMAT: &str = "部分数字按原始值读取，请核对前导零、百分比和日期等格式。";
 const TOO_LARGE: &str = "表格范围过大，请去掉空白行列或拆分工作表";
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -11,6 +12,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub struct Source {
     text: String,
     tables: Vec<Table>,
+    notice: &'static str,
 }
 
 #[derive(Serialize)]
@@ -27,9 +29,9 @@ pub fn parse(bytes: &[u8], word: bool) -> Result<Source> {
     if word {
         source.text = legacy_text(bytes)?;
     } else if bytes.starts_with(b"PK") {
-        source.tables = xlsx(bytes)?;
+        source.tables = xlsx(bytes, &mut source.notice)?;
     } else {
-        source.tables = xls(bytes)?;
+        source.tables = xls(bytes, &mut source.notice)?;
     }
     Ok(source)
 }
@@ -42,7 +44,7 @@ fn area(row: usize, width: usize, budget: usize) -> Result<usize> {
     Ok((row + 1) * width)
 }
 
-fn xls(bytes: &[u8]) -> Result<Vec<Table>> {
+fn xls(bytes: &[u8], notice: &mut &'static str) -> Result<Vec<Table>> {
     let mut book = Xls::new(Cursor::new(bytes)).map_err(|_| INVALID)?;
     let mut tables = Vec::new();
     let mut budget = 2_000_000;
@@ -52,32 +54,38 @@ fn xls(bytes: &[u8]) -> Result<Vec<Table>> {
             continue;
         };
         budget -= area(last as usize, col as usize + 1, budget)?;
-        let mut rows = vec![Vec::new(); range.start().unwrap().0 as usize];
-        rows.extend(
-            range
-                .rows()
-                .map(|r| r.iter().map(|v| display(v, "")).collect()),
-        );
+        let (top, left) = range.start().ok_or(INVALID)?;
+        let mut rows = vec![vec![String::new(); col as usize + 1]; top as usize];
+        for values in range.rows() {
+            let mut row = vec![String::new(); left as usize];
+            for value in values {
+                // XLS exposes typed values but not the original numeric format mask.
+                if matches!(value, Data::Int(_) | Data::Float(_) | Data::DateTime(_)) {
+                    *notice = CHECK_FORMAT;
+                }
+                row.push(display(value, "", notice));
+            }
+            rows.push(row);
+        }
         tables.push(Table { name, rows });
     }
     Ok(tables)
 }
 
-fn xlsx(bytes: &[u8]) -> Result<Vec<Table>> {
+fn xlsx(bytes: &[u8], notice: &mut &'static str) -> Result<Vec<Table>> {
     let mut book = Xlsx::new(Cursor::new(bytes)).map_err(|_| INVALID)?;
     let mut tables = Vec::new();
     let mut budget = 2_000_000;
     for name in book.sheet_names() {
         let mut reader = book.worksheet_cells_reader(&name).map_err(|_| INVALID)?;
         let mut rows: Vec<Vec<String>> = Vec::new();
-        let (mut first, mut width) = (256, 0);
+        let mut width = 0;
         while let Some((cell, id)) = reader.next_cell_with_style_id().map_err(|_| INVALID)? {
             if matches!(cell.get_value(), DataRef::Empty) {
                 continue;
             }
             let (r, c) = cell.get_position();
             let (r, c) = (r as usize, c as usize);
-            first = first.min(c);
             width = width.max(c + 1);
             area(r.max(rows.len().saturating_sub(1)), width, budget)?;
             if r >= rows.len() {
@@ -95,7 +103,7 @@ fn xlsx(bytes: &[u8]) -> Result<Vec<Table>> {
             row[c] = match cell.get_value() {
                 DataRef::SharedString(s) => s.trim().to_owned(),
                 DataRef::String(s) => s.trim().to_owned(),
-                value => display(&Data::from(value.clone()), fmt),
+                value => display(&Data::from(value.clone()), fmt, notice),
             };
         }
         if rows.is_empty() {
@@ -104,7 +112,6 @@ fn xlsx(bytes: &[u8]) -> Result<Vec<Table>> {
         budget -= rows.len() * width;
         for row in &mut rows {
             row.resize_with(width, String::new);
-            row.drain(..first);
         }
         tables.push(Table { name, rows });
     }
@@ -112,18 +119,27 @@ fn xlsx(bytes: &[u8]) -> Result<Vec<Table>> {
 }
 
 // Preserve common quiz codes (001), fixed decimals and percentages.
-fn display(value: &Data, fmt: &str) -> String {
+fn display(value: &Data, fmt: &str, notice: &mut &'static str) -> String {
     match value {
         Data::String(s) => s.trim().to_owned(),
         Data::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
         Data::Error(_) | Data::Empty => String::new(),
-        Data::Float(n) if !fmt.is_empty() => {
+        Data::DateTime(date) if fmt.eq_ignore_ascii_case("yyyy-mm-dd") => {
+            let (y, m, d, ..) = date.to_ymd_hms_milli();
+            format!("{y:04}-{m:02}-{d:02}")
+        }
+        Data::DateTime(_) => {
+            *notice = CHECK_FORMAT;
+            value.to_string()
+        }
+        Data::Float(n) if !fmt.is_empty() && !fmt.eq_ignore_ascii_case("general") => {
             let pattern = fmt.strip_suffix('%').unwrap_or(fmt);
             let (whole, decimal) = pattern.split_once('.').unwrap_or((pattern, ""));
             if whole.is_empty()
                 || pattern.len() > 24
                 || !whole.bytes().chain(decimal.bytes()).all(|c| c == b'0')
             {
+                *notice = CHECK_FORMAT;
                 return n.to_string();
             }
             let percent = pattern != fmt;
@@ -242,9 +258,13 @@ mod tests {
         assert_eq!(area(9999, 200, 2_000_000), Ok(2_000_000));
         assert!(area(10000, 200, 2_000_000).is_err());
         assert!(area(0, 257, 2_000_000).is_err());
-        assert_eq!(display(&Data::Float(1.0), "000"), "001");
-        assert_eq!(display(&Data::Float(0.5), "0%"), "50%");
-        assert_eq!(display(&Data::Float(1.0), "0.00"), "1.00");
+        let mut notice = "";
+        assert_eq!(display(&Data::Float(1.0), "000", &mut notice), "001");
+        assert_eq!(display(&Data::Float(0.5), "0%", &mut notice), "50%");
+        assert_eq!(display(&Data::Float(1.0), "0.00", &mut notice), "1.00");
+        assert_eq!(notice, "");
+        assert_eq!(display(&Data::Float(1.0), "0.0E+00", &mut notice), "1");
+        assert_eq!(notice, CHECK_FORMAT);
     }
 
     // A compressed western piece followed by UTF-16 Chinese text.
