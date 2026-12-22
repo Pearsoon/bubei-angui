@@ -180,9 +180,9 @@ fn display(value: &Data, fmt: &str, notice: &mut &'static str) -> String {
             let (y, m, d, ..) = date.to_ymd_hms_milli();
             format!("{y:04}-{m:02}-{d:02}")
         }
-        Data::DateTime(_) => {
+        Data::DateTime(date) => {
             *notice = CHECK_FORMAT;
-            value.to_string()
+            date.to_string()
         }
         Data::Float(n) if !fmt.is_empty() && !fmt.eq_ignore_ascii_case("general") => {
             let pattern = fmt.strip_suffix('%').unwrap_or(fmt);
@@ -204,7 +204,9 @@ fn display(value: &Data, fmt: &str, notice: &mut &'static str) -> String {
             }
             s
         }
-        _ => value.to_string(),
+        Data::Int(n) => n.to_string(),
+        Data::Float(n) => n.to_string(),
+        Data::DateTimeIso(s) | Data::DurationIso(s) => s.clone(),
     }
 }
 
@@ -220,7 +222,9 @@ fn read_u32(bytes: &[u8], at: usize) -> Result<usize> {
 
 // Word 97–2003: follow the main story's piece table, ignoring deleted text.
 fn legacy_text(bytes: &[u8]) -> Result<String> {
-    let mut doc = cfb::CompoundFile::open(Cursor::new(bytes)).map_err(|_| INVALID)?;
+    // Match Calamine's CompoundFile<&mut Cursor<&[u8]>> for XLS and XLSX.
+    let mut reader = Cursor::new(bytes);
+    let mut doc = cfb::CompoundFile::open(&mut reader).map_err(|_| INVALID)?;
     let mut stream = |name: &str| -> Result<Vec<u8>> {
         let mut input = doc.open_stream(name).map_err(|_| INVALID)?;
         if input.len() > bytes.len() as u64 {

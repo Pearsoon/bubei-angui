@@ -177,6 +177,7 @@ dependencies = [
  "calamine",
  "cfb 0.17.0",
  "encoding_rs",
+ "log",
  "rfd",
  "rusqlite",
  "serde",

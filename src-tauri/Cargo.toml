@@ -19,6 +19,8 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 calamine = { version = "0.40", default-features = false }
 cfb = "0.17"
 encoding_rs = "0.8"
+# Keep error diagnostics but omit unused dependency logging in release builds.
+log = { version = "0.4", features = ["release_max_level_error"] }
 zip = { version = "9", default-features = false }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
