@@ -125,12 +125,14 @@ onMounted(() => {
     <span v-else />
   </header>
   <template v-if="card">
-    <main ref="body" class="question">
+    <div class="question-status">
       <div class="question-meta"><small>{{card.kind}}</small>
         <span>{{card.position}} / {{card.total}}</span>
         <button class="textlink" :aria-disabled="busy" aria-haspopup="dialog" @click="showSheet"><LayoutGrid/>答题卡</button>
       </div>
       <progress :value="card.answered" :max="card.total" aria-label="本轮已答" />
+    </div>
+    <main ref="body" class="question">
       <h1>{{card.stem}}</h1>
       <button v-for="(choice,index) in choices" :key="index" class="option"
         :disabled="card.choice !== null" :aria-busy="busy"
