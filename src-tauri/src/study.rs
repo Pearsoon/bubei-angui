@@ -76,7 +76,8 @@ pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<SheetI
 fn current(db: &Connection, bank: i64, mode: &str) -> Result<Card> {
     // Only the completion screen needs the score. Keep normal turns on the
     // small rounds table instead of joining every question on each tap.
-    db.query_row(
+    // Only search for an earlier gap when there is no later unanswered question.
+    db.prepare_cached(
         "SELECT q.id,r.position,s.total,
                 q.stem,q.choices,q.favorite,r.choice,
                 CASE WHEN r.choice IS NOT NULL THEN q.answer END,
@@ -89,14 +90,16 @@ fn current(db: &Connection, bank: i64, mode: &str) -> Result<Card> {
                 coalesce((
                     SELECT min(position) FROM rounds
                     WHERE mode=?1 AND bank=?2 AND position>r.position AND choice IS NULL
-                ), s.first_pending)
+                ), CASE WHEN s.answered < s.total THEN (
+                    SELECT min(position) FROM rounds WHERE mode=?1 AND bank=?2 AND choice IS NULL
+                ) END)
          FROM rounds r JOIN questions q ON q.id=r.question
          CROSS JOIN (
-             SELECT count(*) AS total, count(choice) AS answered,
-                    min(position) FILTER (WHERE choice IS NULL) AS first_pending
+             SELECT count(*) AS total, count(choice) AS answered
              FROM rounds WHERE mode=?1 AND bank=?2
          ) s WHERE r.mode=?1 AND r.bank=?2 AND r.active=1",
-        params![mode,bank],
+    )?.query_row(
+        params![mode, bank],
         |r| {
             Ok(Card {
                 id: r.get(0)?,
@@ -152,9 +155,10 @@ pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result
         }
     } else {
         // Validate only the active row here. Aggregate the round once, after the write.
-        let (active, answered): (i64, bool) = tx.query_row(
+        let (active, answered): (i64, bool) = tx.prepare_cached(
             "SELECT question,choice IS NOT NULL FROM rounds
              WHERE bank=?1 AND mode=?2 AND active=1",
+        )?.query_row(
             params![bank, mode],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
@@ -173,7 +177,7 @@ pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result
                     params![id, choice, answer == choice],
                 )?;
                 tx.execute(
-                    "UPDATE questions SET wrong=?2 WHERE id=?1",
+                    "UPDATE questions SET wrong=?2 WHERE id=?1 AND wrong<>?2",
                     params![id, answer != choice],
                 )?;
                 tx.execute(

@@ -4,6 +4,8 @@ import vue from '@vitejs/plugin-vue'
 const host = process.env.TAURI_DEV_HOST
 export default defineConfig({
   plugins: [vue()],
+  // All pages and navigation guards use the Composition API.
+  define: { __VUE_OPTIONS_API__: false },
   server: {
     port: 1420,
     strictPort: true,

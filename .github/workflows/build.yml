@@ -42,7 +42,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Test question recognition
-        if: runner.os == 'macOS'
+        if: runner.os == 'Windows'
         run: npm test
       - run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@v2
@@ -53,7 +53,7 @@ jobs:
       - if: runner.os == 'macOS'
         run: npm run mac
       - name: Test local database and practice rounds
-        if: runner.os == 'macOS'
+        if: runner.os == 'Windows'
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib --release --locked
       - if: runner.os == 'Linux'
         uses: actions/setup-java@v5

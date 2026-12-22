@@ -1,4 +1,4 @@
-import Papa from 'papaparse'
+import { delimited } from './delimited'
 import { unzipSync } from 'fflate'
 import { detect, type Table } from './tables'
 
@@ -100,7 +100,13 @@ function word(files:Record<string,Uint8Array>):Source {
 export function pasted(text:string):Source {
   if (text.length>8000000) throw Error('内容过长，请拆分后识别')
   if (text.includes('\t')) {
-    const rows=Papa.parse<string[]>(text,{delimiter:'\t'}).data.map(row=>row.map(x=>x.trim()))
+    let rows:string[][]
+    try { rows=delimited(text,'\t') }
+    catch (e) {
+      // A tab in a prose paragraph need not start a quoted spreadsheet cell.
+      if (text.split('\n',1)[0].includes('\t')) throw e
+      return {tables:[],text}
+    }
     const table={name:'表格',rows}
     const filled=rows.filter(row=>row.some(Boolean))
     const rectangular=filled.length>=2 && filled[0].length>=3 &&
@@ -118,9 +124,10 @@ export async function readSource(file:File):Promise<Source> {
   const ext=file.name.split('.').pop()?.toLowerCase()
   if (ext==='txt') return pasted(decode(bytes))
   if (ext==='csv') {
-    const parsed=Papa.parse<string[]>(decode(bytes),{delimitersToGuess:[',','\t',';']})
-    if (parsed.errors.length) throw Error('CSV 分列失败，请检查分隔符和成对的双引号')
-    return {tables:[{name:'CSV',rows:parsed.data.map(row=>row.map(s=>s.trim()))}],text:''}
+    const content=decode(bytes)
+    const hint=content.match(/^sep=([,;\t])(?:\r\n?|\n)/i)
+    const rows=hint ? delimited(content.slice(hint[0].length),hint[1]) : delimited(content)
+    return {tables:[{name:'CSV',rows}],text:''}
   }
   const zip=bytes[0]===80 && bytes[1]===75
   if (zip) {

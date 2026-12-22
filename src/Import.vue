@@ -6,7 +6,7 @@ import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPas
 import { pasted, readSource, type Source } from './importer'
 import { columnProblem, dataColumns, detect, fieldName, fields, preferredSheet, tableEntries } from './tables'
 import { textEntries } from './textQuestions'
-import { check, displayAnswer, kindOf, labels, type Draft, type Entry } from './recognition'
+import { check, displayAnswer, kindOf, labels, type Draft, type Entry, type Question } from './recognition'
 import { scale } from './study'
 import AppDialog from './AppDialog.vue'
 
@@ -33,13 +33,21 @@ let applied: { header: number, columns: string[], manual: boolean } | undefined
 const edited = ref(false)
 const entries = shallowRef<Entry[]>([])
 const duplicate = computed(()=>names.value.includes(title.value.trim().toLowerCase()))
-const rows = computed(()=>entries.value.flatMap(e=>e.question ? [e.question] : []))
-const counts = computed(()=>['单选题','多选题','判断题'].map(t=>
-  t.slice(0,-1)+' '+rows.value.filter(q=>q.kind===t).length).join('　'))
-const issues = computed(()=>entries.value.filter(e=>e.issue))
-const warnings = computed(()=>entries.value.filter(e=>e.warning))
+const review = computed(() => {
+  const rows:Question[]=[], issues:Entry[]=[], warnings:Entry[]=[]
+  const counts={ 单选题:0, 多选题:0, 判断题:0 }
+  for (const entry of entries.value) {
+    if (entry.question) {
+      rows.push(entry.question)
+      counts[entry.question.kind]++
+    }
+    if (entry.issue) issues.push(entry)
+    if (entry.warning) warnings.push(entry)
+  }
+  return { rows, issues, warnings, counts: Object.entries(counts).map(([kind,n])=>kind.slice(0,-1)+' '+n).join('　') }
+})
 const filter = ref<'all'|'issue'|'warning'>('all')
-const list = computed(()=>filter.value==='issue' ? issues.value : filter.value==='warning' ? warnings.value : entries.value)
+const list = computed(()=>filter.value==='issue' ? review.value.issues : filter.value==='warning' ? review.value.warnings : entries.value)
 const page = ref(0)
 const size = 5
 const skip = ref(false)
@@ -186,14 +194,14 @@ function apply() {
   if (!list.value.length) show('all',0)
   else if (page.value*size>=list.value.length) show(filter.value,page.value-1)
 }
-const canSave=computed(()=> !busy.value && !duplicate.value && title.value.trim() && rows.value.length &&
-  (!issues.value.length || skip.value) && !showColumns.value)
+const canSave=computed(()=> !busy.value && !duplicate.value && title.value.trim() && review.value.rows.length &&
+  (!review.value.issues.length || skip.value) && !showColumns.value)
 async function save() {
   if (!canSave.value) return
   busy.value=true
   failure.value=''
   try {
-    await invoke('import_bank',{title:title.value.trim(),rows:rows.value})
+    await invoke('import_bank',{title:title.value.trim(),rows:review.value.rows})
     edited.value=false
   } catch {
     failure.value='保存失败，请检查题库名称或磁盘空间。'
@@ -264,16 +272,16 @@ async function save() {
       <template v-else-if="entries.length">
         <label class="bank-input">题库名称<input v-model="title" maxlength="60" placeholder="请输入题库名称" :disabled="busy"></label>
         <p v-if="duplicate" class="problem" role="alert">已有同名题库，请换个名字。</p>
-        <h2>可导入 {{rows.length}} 题</h2>
-        <p>{{counts}}</p>
+        <h2>可导入 {{review.rows.length}} 题</h2>
+        <p>{{review.counts}}</p>
         <div ref="preview" class="switcher review">
           <button :class="{on:filter==='all'}" @click="show('all')">全部 {{entries.length}}</button>
-          <button :class="{on:filter==='issue'}" :disabled="!issues.length" @click="show('issue')">待修正 {{issues.length}}</button>
-          <button :class="{on:filter==='warning'}" :disabled="!warnings.length" @click="show('warning')">提醒 {{warnings.length}}</button>
+          <button :class="{on:filter==='issue'}" :disabled="!review.issues.length" @click="show('issue')">待修正 {{review.issues.length}}</button>
+          <button :class="{on:filter==='warning'}" :disabled="!review.warnings.length" @click="show('warning')">提醒 {{review.warnings.length}}</button>
         </div>
-        <p v-if="warnings.length" class="caution">有 {{warnings.length}} 题选项重复，将按原答案字母保留。</p>
-        <p v-if="issues.length && !skip" class="problem">{{rows.length ? '请修正待处理题目，或勾选下方跳过。' : '请先修正待处理题目。'}}</p>
-        <div v-if="table && (!rows.length || filter==='issue' || applied?.manual)" class="import-line">
+        <p v-if="review.warnings.length" class="caution">有 {{review.warnings.length}} 题选项重复，将按原答案字母保留。</p>
+        <p v-if="review.issues.length && !skip" class="problem">{{review.rows.length ? '请修正待处理题目，或勾选下方跳过。' : '请先修正待处理题目。'}}</p>
+        <div v-if="table && (!review.rows.length || filter==='issue' || applied?.manual)" class="import-line">
           <small>{{applied?.manual ? '已手动指定列' : '列识别有误？'}}</small>
           <button @click="setStep(true)">手动选择列</button>
         </div>
@@ -300,9 +308,9 @@ async function save() {
   </footer>
   <footer v-else-if="entries.length" class="import-footer">
     <p v-if="failure" class="problem" role="alert">{{failure}}</p>
-    <label v-if="issues.length && rows.length"><input v-model="skip" :disabled="busy" type="checkbox">跳过 {{issues.length}} 条待修正记录，只导入有效题目</label>
-    <button v-if="issues.length && !skip && filter!=='issue'" class="primary" :disabled="busy" @click="show('issue',0)">查看 {{issues.length}} 条待修正记录</button>
-    <button v-else class="primary" :disabled="!canSave" @click="save">{{busy ? '正在保存…' : '确认导入 '+rows.length+' 题'}}</button>
+    <label v-if="review.issues.length && review.rows.length"><input v-model="skip" :disabled="busy" type="checkbox">跳过 {{review.issues.length}} 条待修正记录，只导入有效题目</label>
+    <button v-if="review.issues.length && !skip && filter!=='issue'" class="primary" :disabled="busy" @click="show('issue',0)">查看 {{review.issues.length}} 条待修正记录</button>
+    <button v-else class="primary" :disabled="!canSave" @click="save">{{busy ? '正在保存…' : '确认导入 '+review.rows.length+' 题'}}</button>
   </footer>
   <AppDialog v-if="confirmChange" heading="确认继续？" @close="respond(false)">
     <p>本次手动修改的题目将丢失。</p>

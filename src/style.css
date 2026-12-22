@@ -39,8 +39,8 @@ small { color: var(--muted); font-size: .8125rem; font-weight: 400 }
 h1 { font-size: 1.375rem; line-height: 1.4 }
 h2 { font-size: 1.05rem; margin-bottom: .85rem }
 section { margin-top: 1.35rem }
-header,.row,.bankname,.primary,footer,footer button,.toast,.stepper,.brand span,.readout,
-.book,.identity,.identity p,.question-meta,.result { display: flex; align-items: center; gap: .55rem }
+header,.row,.bankname,.primary,footer,footer button,.toast,.stepper,.brand span,
+.identity,.identity p,.question-meta,.result { display: flex; align-items: center; gap: .55rem }
 header { height: 4.65rem; font-weight: 700; font-size: 1.4rem }
 .primary {
   justify-content: center;
@@ -67,11 +67,12 @@ progress::-moz-progress-bar { background: var(--blue); border-radius: 1rem }
 .brand img { width: 1.95rem }
 .brand span { margin-left: auto; color: var(--muted); font-size: .8rem; font-weight: 400; gap: .3rem }
 .brand svg,.identity svg { width: 1rem; height: 1rem }
-.hero { margin-top: .7rem }
-.bankname { width: fit-content; justify-content: center; margin: auto; gap: .25rem; font-size: 1.375rem; font-weight: 700; text-align: center }
+.bankname { width:fit-content; max-width:100%; min-height:2.75rem; justify-content: center; margin:0 auto; gap: .25rem; font-size: 1.375rem; font-weight: 700; text-align: center }
 .bankname svg { width: 1.1rem; color: #7884a1 }
 .dial {
-  position: relative; width: 13.5rem; aspect-ratio: 1; margin: 3.6rem auto 1.75rem;
+  position:relative; aspect-ratio:1; transform:translateY(10%);
+  width:10rem;
+  width:min(13.5rem, 77cqh, 86cqw);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .4rem;
 }
 .dial img { position: absolute; width: 39%; top: -24.75%; left: 29.7%; transform: rotate(5deg) }
@@ -79,15 +80,15 @@ progress::-moz-progress-bar { background: var(--blue); border-radius: 1rem }
 .dial circle+circle { fill: none; stroke: var(--blue); stroke-linecap: round }
 .dial b { position: relative; font: 700 3.55rem/1.05 Arial }
 .dial small { color: inherit; font: 700 1.65rem Arial; margin-left: .18rem }
-.dial span { position: relative; color: var(--muted); font-size: .875rem }
-.shortcuts { display: flex; justify-content: space-between; padding: 1.8rem 0 1.6rem }
+.dial span { position: relative; color: var(--muted); font-size:.8rem }
+.shortcuts { display: flex; justify-content: space-between; padding:var(--space, 1.5rem) 0 }
 .shortcuts a { display: grid; place-items: center; gap: .5rem; min-width: 3.9rem; font-size: .875rem }
 .shortcuts svg { width: 1.5rem; height: 1.5rem }
 .ordered { color: var(--blue) }
 .random { color: #168978 }
 .wrong { color: #e85b48 }
 .favorites,.saved svg { color: #e9a31b; fill: #ffce45 }
-.daily { margin-top: auto; padding-top: 1.2rem; border-top: 1px solid var(--line) }
+.daily { margin-top: auto; padding-top:var(--space, 1.2rem); border-top: 1px solid var(--line) }
 .numbers,nav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr }
 .numbers div { display: flex; align-items: center; flex-direction: column-reverse; gap: .32rem }
 .numbers div+div { border-left: 1px solid var(--line) }
@@ -179,7 +180,6 @@ footer .primary { flex: 2.2 }
 .banks { display:flex; flex-direction:column }
 .welcome { margin:auto 0; display:flex; flex-direction:column; align-items:center; gap:1rem; text-align:center; padding:1rem 0 4rem }
 .welcome img { width:9rem }
-.bankname { max-width:100% }
 .bankname span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 :root:not(.desktop) .home {
   --space: clamp(.45rem, calc(6vh - 2rem), 1.45rem);
@@ -187,22 +187,12 @@ footer .primary { flex: 2.2 }
   overscroll-behavior:contain;
 }
 :root:not(.desktop) .home .brand { height:clamp(3rem, 9vh, 4.65rem) }
-.home .hero { flex:1 0 auto; display:flex; flex-direction:column; margin-top:0 }
-.home .bankname { margin:0 auto; min-height:2.75rem }
+.hero { flex:1 0 auto; display:flex; flex-direction:column }
 .dial-space { flex:1; min-height:11.5rem; display:grid; place-items:center; container-type:size }
-.dial-space .dial {
-  width:10rem;
-  width:min(13.5rem, 77cqh, 86cqw);
-  margin:0;
-  transform:translateY(10%);
-}
-.dial span { font-size:.8rem }
 .dial i { font-style:normal }
 @container (max-height: 13.5rem) {
   .dial i { display:none }
 }
-.home .shortcuts { padding-block:var(--space, 1.5rem) }
-.home .daily { padding-top:var(--space, 1.2rem) }
 .daily h2 { margin-bottom:var(--space, .85rem) }
 .home .welcome { padding-block:var(--space, 1rem) }
 @container (max-height: 15rem) {
@@ -283,7 +273,7 @@ dialog button { min-height:2.5rem }
 .privacy svg { width:1rem }
 .problem,.importer .problem,.delete:hover { color:#bb3e31 }
 p.problem { margin-top:.65rem }
-.importer article,.issue { margin-top:.8rem; padding-top:.8rem; border-top:1px solid var(--line); font-size:.94rem }
+.importer article { margin-top:.8rem; padding-top:.35rem; border-top:1px solid var(--line); font-size:.94rem }
 .option.picked { background:#eff2ff; border-color:var(--blue) }
 .picked b { background:var(--blue); color:white }
 .question h1,.option span,aside p { white-space:pre-wrap }
@@ -319,7 +309,6 @@ p.problem { margin-top:.65rem }
 .review button { font-size:.8rem }
 .importer .caution { color:#945806; font-size:.84rem }
 .importer .problem { font-size:.84rem }
-.importer article { padding-top:.35rem }
 .importer article b { display:block; margin:.35rem 0; line-height:1.65 }
 .importer article :is(b,p) { white-space:pre-wrap }
 .importer .key,.edit-question .key { color:var(--blue); font-weight:600 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
@@ -13,7 +13,7 @@ import { version } from '../package.json'
 
 const router = useRouter()
 const route = useRoute()
-const banks = ref<Summary[]>([])
+const banks = shallowRef<Summary[]>([])
 const stats = computed<Summary | undefined>(()=>banks.value[0])
 const working = ref(false)
 const removing = ref<Summary>()
@@ -35,7 +35,7 @@ async function select(bank:number) {
     await dayRefresh
     await invoke('select_bank',{bank})
     // Match overview's selected-first order without recounting every question.
-    banks.value.sort((a,b) => Number(b.id===bank) - Number(a.id===bank) || b.id-a.id)
+    banks.value = [...banks.value].sort((a,b) => Number(b.id===bank) - Number(a.id===bank) || b.id-a.id)
     if (route.name === 'banks') await router.replace('/')
   } catch { error.value = '无法切换题库，请重试' }
   finally { working.value = false; refreshDay() }
@@ -50,10 +50,14 @@ async function remove() {
     dialog.value?.close()
     await load()
   } catch { dialog.value?.close(); error.value = '删除失败，请重试' }
-  finally { working.value = false }
+  finally { working.value = false; refreshDay() }
 }
 const loading = ref(true)
-const progress = computed(() => stats.value ? Math.round(stats.value.done / stats.value.total * 100) : 0)
+const progress = computed(() => {
+  const bank = stats.value
+  if (!bank) return 0
+  return bank.done === bank.total ? 100 : Math.min(99, Math.round(bank.done / bank.total * 100))
+})
 const shortcuts = [
   { mode: 'ordered', icon: ListOrdered, title: '顺序练习' },
   { mode: 'random', icon: Shuffle, title: '随机练习' },
@@ -72,6 +76,15 @@ async function load() {
     loadError.value = isTauri() ? '未能打开本地题库' : '请从桌面或手机应用打开本地题库'
   } finally { loading.value = false }
 }
+let midnight: number
+function scheduleRefresh() {
+  const next = new Date()
+  next.setHours(24, 0, 0, 0)
+  midnight = window.setTimeout(() => {
+    refreshDay()
+    scheduleRefresh()
+  }, next.getTime() - Date.now() + 100)
+}
 function refreshDay() {
   if (!document.hidden && loadedDay && loadedDay !== new Date().toDateString() && !working.value)
     dayRefresh = load()
@@ -83,9 +96,13 @@ watch(() => route.name, () => {
 })
 onMounted(() => {
   void load()
+  scheduleRefresh()
   document.addEventListener('visibilitychange', refreshDay)
 })
-onUnmounted(() => document.removeEventListener('visibilitychange', refreshDay))
+onUnmounted(() => {
+  clearTimeout(midnight)
+  document.removeEventListener('visibilitychange', refreshDay)
+})
 </script>
 
 <template>

@@ -58,14 +58,14 @@ Android 环境：JDK 21、Android SDK 36、Build Tools 36.0.0、NDK r28c，设�
 
 GitHub Actions：推送到 master 分支或推送 v 开头的标签时自动构建，也可在 Actions → Build → Run workflow 手动执行。任务分别生成 Windows 安装包与便携 ZIP、macOS DMG 和 Android APK，在运行页 Artifacts 保留 14 天。macOS 未签名公证。
 
-Actions 缓存 npm、Rust 和 Android Gradle 依赖。安卓打包遇到 HTTP 429 时最多再试两次，分别等待 30、60 秒；其他错误直接停止。
+Windows 任务同时检查题库识别和 SQLite 练习逻辑。发布构建启用完整链接时优化，以较长编译时间换取更小的程序。Actions 缓存 npm、Rust 和 Android Gradle 依赖。安卓打包遇到 HTTP 429 时最多再试两次，分别等待 30、60 秒；其他错误直接停止。
 
 APK 使用测试签名。本地复用 .tools/android/debug.keystore，云端默认每次新建，签名不同不能覆盖安装。要覆盖本地测试版，将该文件的 Base64 内容存到仓库 Actions Secret `ANDROID_TEST_KEYSTORE_BASE64`。不要提交密钥或把测试签名用于商店发布。
 
 ## 代码入口
 
 - `src/App.vue`、`src/Home.vue`、`src/Practice.vue`：导航、首页和练习界面。
-- `src/Import.vue`、`src/importer.ts`：文件解析与预览。识别逻辑位于 src/office.ts、src/tables.ts、src/textQuestions.ts 和 src/recognition.ts。
+- `src/Import.vue`、`src/importer.ts`：文件解析与预览。CSV 与粘贴表格共用 `src/delimited.ts`，以文本保留前导零及多行字段。识别逻辑位于 src/office.ts、src/tables.ts、src/textQuestions.ts 和 src/recognition.ts。
 - `src-tauri/src/banks.rs`：题库管理和统计。
 - `src-tauri/src/lib.rs`：本地目录、桌面缩放、Tauri 命令。
 - `src-tauri/src/study.rs`：判分、练习轮次、进度、统计与测试。

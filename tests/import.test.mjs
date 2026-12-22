@@ -144,3 +144,19 @@ test('CSV 引号中的逗号和换行不能截断题目，空文件给出明确�
   assert.equal(entry.question.explanation,'第一行\n第二行')
   await assert.rejects(readSource(new File([],'空白.txt')),/文件为空/)
 })
+
+test('分隔文本保留空列、字面值、转义引号和多行字段，拒绝不完整记录', async () => {
+  const source=async s=>(await readSource(new File([s],'题库.csv'))).tables[0].rows
+  const header='题干;A;B;解析;答案'
+  const row='"他说""甲,乙""";001;=2+1;;A'
+  for (const hint of ['', 'sep=;\r\n']) {
+    assert.deepEqual(await source(hint+header+'\r\n'+row),[
+      ['题干','A','B','解析','答案'],['他说"甲,乙"','001','=2+1','','A'],
+    ])
+  }
+  const [table]=pasted('题干\t选项\t答案\n"跨行\n题干"\t"A.甲\t乙\nB.丙"\tB').tables
+  assert.deepEqual(table.rows[1],['跨行\n题干','A.甲\t乙\nB.丙','B'])
+  await assert.rejects(source(header+'\n"甲;乙'),/引号/)
+  await assert.rejects(source(header+'\n"甲"乙;丙'),/引号/)
+  await assert.rejects(source(','.repeat(256)),/范围过大/)
+})
