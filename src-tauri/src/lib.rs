@@ -3,30 +3,56 @@ mod study;
 
 use rusqlite::Connection;
 use std::sync::{Arc, Mutex};
+use tauri::ipc::{InvokeResponseBody, IpcResponse};
 use tauri::{Manager, State};
+
+type DbReply = Result<InvokeResponseBody, &'static str>;
+
+// One blocking task type for every command, regardless of its arguments or result.
+async fn run_task(task: Box<dyn FnOnce() -> DbReply + Send>) -> DbReply {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|_| "数据库任务未完成，请重试")?
+}
 
 struct Database(Arc<Mutex<Connection>>);
 
 impl Database {
-    async fn run<T: Send + 'static>(
+    fn run<T: IpcResponse>(
         &self,
         op: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
-    ) -> Result<T, String> {
+    ) -> impl std::future::Future<Output = DbReply> {
         let connection = Arc::clone(&self.0);
-        tauri::async_runtime::spawn_blocking(move || {
-            let mut db = connection.lock().map_err(|_| "请重新打开应用")?;
-            op(&mut db).map_err(|err| {
-                eprintln!("Database: {err}");
-                String::from("无法更新学习记录，请重试")
-            })
-        })
-        .await
-        .map_err(|_| "数据库任务未完成，请重试")?
+        run_task(Box::new(move || {
+            let result = {
+                let mut db = connection.lock().map_err(|_| "请重新打开应用")?;
+                op(&mut db).map_err(db_error)?
+            };
+            // Serialize off the UI thread, after releasing the database lock.
+            result.body().map_err(|_| "学习记录读取失败，请重试")
+        }))
     }
 }
 
+fn db_error(err: rusqlite::Error) -> &'static str {
+    eprintln!("Database: {err}");
+    "无法更新学习记录，请重试"
+}
+
+#[test]
+fn database_tasks_preserve_json_and_release_lock_on_error() {
+    let db = Database(Arc::new(Mutex::new(Connection::open_in_memory().unwrap())));
+    tauri::async_runtime::block_on(async {
+        assert!(db.run(|conn| conn.execute_batch("invalid")).await.is_err());
+        let reply = db.run(|conn| conn.execute_batch("CREATE TABLE t(id INTEGER)")).await.unwrap();
+        reply.deserialize::<()>().unwrap();
+        let reply = db.run(|_| Ok(vec!["题库", "A\"B"])).await.unwrap();
+        assert_eq!(reply.deserialize::<Vec<String>>().unwrap(), ["题库", "A\"B"]);
+    });
+}
+
 #[tauri::command]
-async fn overview(db: State<'_, Database>) -> Result<Vec<banks::Summary>, String> {
+async fn overview(db: State<'_, Database>) -> DbReply {
     db.run(move |conn| banks::overview(conn)).await
 }
 
@@ -58,34 +84,34 @@ async fn import_bank(
     db: State<'_, Database>,
     title: String,
     rows: Vec<banks::Question>,
-) -> Result<(), String> {
+) -> DbReply {
     db.run(move |conn| banks::import(conn, &title, &rows)).await
 }
 
 #[tauri::command]
-async fn bank_titles(db: State<'_, Database>) -> Result<Vec<String>, String> {
+async fn bank_titles(db: State<'_, Database>) -> DbReply {
     db.run(move |conn| banks::titles(conn)).await
 }
 
 #[tauri::command]
-async fn select_bank(db: State<'_, Database>, bank: i64) -> Result<(), String> {
+async fn select_bank(db: State<'_, Database>, bank: i64) -> DbReply {
     db.run(move |conn| banks::select(conn, bank)).await
 }
 
 #[tauri::command]
-async fn remove_bank(db: State<'_, Database>, bank: i64, title: String) -> Result<(), String> {
+async fn remove_bank(db: State<'_, Database>, bank: i64, title: String) -> DbReply {
     db.run(move |conn| banks::remove(conn, bank, &title)).await
 }
 
 #[tauri::command]
 async fn set_favorite(
     db: State<'_, Database>, bank: i64, mode: String, id: i64, favorite: bool,
-) -> Result<(), String> {
+) -> DbReply {
     db.run(move |conn| study::set_favorite(conn, bank, &mode, id, favorite)).await
 }
 
 #[tauri::command]
-async fn answer_sheet(db: State<'_, Database>, bank: i64, mode: String) -> Result<Vec<study::SheetItem>, String> {
+async fn answer_sheet(db: State<'_, Database>, bank: i64, mode: String) -> DbReply {
     db.run(move |conn| study::answer_sheet(conn, bank, &mode)).await
 }
 
@@ -95,7 +121,7 @@ async fn practice(
     db: State<'_, Database>,
     mode: String,
     action: study::Action,
-) -> Result<Option<study::Card>, String> {
+) -> DbReply {
     db.run(move |conn| study::act(conn, bank, &mode, action)).await
 }
 
