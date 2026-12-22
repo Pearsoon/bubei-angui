@@ -24,8 +24,9 @@ export interface Entry {
 
 export const labels = 'ABCDEFGH'
 export const norm = (s:string) => s.normalize('NFKC').trim().toUpperCase().replace(/\s/g,'')
-const yes = (s:string) => /^(对|正确|是|TRUE|T|√|✔|✓)$/.test(norm(s))
-const no = (s:string) => /^(错|错误|否|FALSE|F|×|✗|✘|X)$/.test(norm(s))
+const answerToken = (s:string) => norm(s).replace(/[。.]$/,'').replace(/^[【(\[]|[】)\]]$/g,'')
+const yes = (s:string) => /^(对|正确|是|TRUE|T|√|✔|✓)$/.test(answerToken(s))
+const no = (s:string) => /^(错|错误|否|FALSE|F|×|✗|✘|X)$/.test(answerToken(s))
 const equivalent = (s:string) => s.normalize('NFKC').replace(/\s+/g,'')
 export const kindOf = (s:string) => {
   const type = norm(s).replace(/[【】\[\]()]/g,'').replace(/题$/,'')
@@ -37,7 +38,7 @@ export const kindOf = (s:string) => {
 
 // Split only on option markers: commas, decimals and punctuation inside choices matter.
 export function markers(text:string) {
-  const token=/(?:[（(]([A-HＡ-Ｈa-h])[)）]|([A-HＡ-Ｈa-h])[.．、:：)）])\s*/g
+  const token=/(?:[（(]([A-IＡ-Ｉa-iａ-ｉ])[)）]|([A-IＡ-Ｉa-iａ-ｉ])[.．、:：)）])\s*/g
   // A consistent delimiter in platform exports takes precedence over adjacent free text.
   const delimited=/[,，;；|]\s*[B-HＢ-Ｈ][.．、:：]/.test(text)
   const matches:RegExpMatchArray[]=[]
@@ -53,6 +54,11 @@ export function markers(text:string) {
     }
     matches.push(m)
   }
+  // A space alone is a weak signal. Require consecutive standalone lines from A onwards.
+  if (!matches.length) {
+    const spaced=[...text.matchAll(/^([A-HＡ-Ｈa-hａ-ｈ])[ \t　]+(?=\S)/gm)]
+    if (spaced.length>=2 && spaced.every((m,i)=>norm(m[1])===labels[i])) matches.push(...spaced)
+  }
   return matches.map((m,i)=>({
     letter:norm(m[1] || m[2]),
     text:text.slice(m.index!+m[0].length,matches[i+1]?.index ?? text.length).trim().replace(/\|$/,'').trim(),
@@ -63,7 +69,7 @@ export function markers(text:string) {
 function answerKey(d:Draft,kind:string,choices:string[]) {
   const original = d.answer.trim()
   if (!original) throw Error('缺少答案')
-  const raw = norm(original).replace(/^[【(\[]|[】)\]。.]$/g,'')
+  const raw = answerToken(original)
   const boolean = kind==='判断题' || !kind && (!choices.length || choices.some(yes) && choices.some(no))
   if (boolean && (yes(raw) || no(raw))) {
     const i = choices.findIndex(yes(raw) ? yes : no)

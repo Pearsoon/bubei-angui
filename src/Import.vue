@@ -4,7 +4,7 @@ import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
 import { pasted, readSource, type Source } from './importer'
-import { columnProblem, dataColumns, detect, fieldName, fields, tableEntries } from './tables'
+import { columnProblem, dataColumns, detect, fieldName, fields, preferredSheet, tableEntries } from './tables'
 import { textEntries } from './textQuestions'
 import { check, displayAnswer, kindOf, labels, type Draft, type Entry } from './recognition'
 import { scale } from './study'
@@ -153,12 +153,11 @@ async function load(file?:File) {
   notice.value=failure.value=''
   try {
     filename.value=file?.name || '粘贴题库'
-    title.value=filename.value.replace(/\.[^.]*$/,'').slice(0,60)
+    title.value=filename.value.replace(/\.[^.]*$/,'').trim().slice(0,60) || '新题库'
     const data=file ? await readSource(file) : pasted(raw.value)
     if (!data.tables.length && !data.text.trim()) throw Error('没有读到文字内容，请检查文件或直接粘贴题目')
     source.value=data
-    sheet.value=data.tables.findIndex(t=>detect(t).score>=5)
-    if (sheet.value<0 && !data.text.trim()) sheet.value=0
+    sheet.value=preferredSheet(data.tables,!!data.text.trim())
     await chooseSheet()
   } catch(e) { failure.value=(e as Error).message }
   finally { busy.value=false }
@@ -172,7 +171,7 @@ function openEditor(e:Entry) {
   const {draft:d,question:q}=e
   edit.value={...d,kind:q?.kind || kindOf(d.kind),choices:[...(q?.choices || d.choices)],
     answer:q ? displayAnswer(q) : d.answer,problem:undefined}
-  editError.value=''
+  editError.value=e.issue || ''
   nextTick(()=>dialog.value?.showModal())
 }
 function apply() {
@@ -184,8 +183,8 @@ function apply() {
   entries.value=copy
   edited.value=true
   dialog.value?.close()
-  if (!list.value.length) show('all')
-  else if (page.value*size>=list.value.length) page.value--
+  if (!list.value.length) show('all',0)
+  else if (page.value*size>=list.value.length) show(filter.value,page.value-1)
 }
 const canSave=computed(()=> !busy.value && !duplicate.value && title.value.trim() && rows.value.length &&
   (!issues.value.length || skip.value) && !showColumns.value)
@@ -236,7 +235,7 @@ async function save() {
     <template v-else>
       <div class="import-line"><small>{{filename}}</small><button @click="reset()">更换</button></div>
       <p v-if="source.notice" class="caution">{{source.notice}}</p>
-      <p v-if="failure && !showColumns" class="problem" role="alert">{{failure}}</p>
+      <p v-if="failure && !showColumns && !entries.length" class="problem" role="alert">{{failure}}</p>
       <select v-if="source.tables.length + Number(!!source.text)>1" :value="sheet" aria-label="选择工作表或正文" @change="switchSheet">
         <option v-if="source.text" :value="-1">Word 正文</option>
         <option v-for="(t,i) in source.tables" :key="i" :value="i">{{t.name}}</option>
@@ -258,9 +257,9 @@ async function save() {
           <small v-for="(sample,i) in col.values" :key="i" :title="sample">{{sample}}</small>
         </label>
       </div>
-      <template v-else-if="table && !entries.length && mappingError">
-        <p class="problem" role="alert">{{populated.length ? '未能自动识别表格，请按内容示例选择各列。' : '这张工作表没有题目数据。'}}</p>
-        <button v-if="populated.length" class="textlink" @click="setStep(true)">手动选择列</button>
+      <template v-else-if="table && !entries.length">
+        <p v-if="mappingError" class="problem" role="alert">{{populated.length ? '未能自动识别表格，请按内容示例选择各列。' : '这张工作表没有题目数据。'}}</p>
+        <button v-if="populated.length || header>=0" class="textlink" @click="setStep(true)">手动选择列</button>
       </template>
       <template v-else-if="entries.length">
         <label class="bank-input">题库名称<input v-model="title" maxlength="60" placeholder="请输入题库名称" :disabled="busy"></label>
@@ -273,7 +272,7 @@ async function save() {
           <button :class="{on:filter==='warning'}" :disabled="!warnings.length" @click="show('warning')">提醒 {{warnings.length}}</button>
         </div>
         <p v-if="warnings.length" class="caution">有 {{warnings.length}} 题选项重复，将按原答案字母保留。</p>
-        <p v-if="issues.length" class="problem">{{rows.length ? '请修正待处理题目，或勾选下方跳过。' : '请先修正待处理题目。'}}</p>
+        <p v-if="issues.length && !skip" class="problem">{{rows.length ? '请修正待处理题目，或勾选下方跳过。' : '请先修正待处理题目。'}}</p>
         <div v-if="table && (!rows.length || filter==='issue' || applied?.manual)" class="import-line">
           <small>{{applied?.manual ? '已手动指定列' : '列识别有误？'}}</small>
           <button @click="setStep(true)">手动选择列</button>
@@ -300,8 +299,10 @@ async function save() {
     <button class="primary" :disabled="busy || !!mappingError" @click="extract">下一步：核对题目</button>
   </footer>
   <footer v-else-if="entries.length" class="import-footer">
+    <p v-if="failure" class="problem" role="alert">{{failure}}</p>
     <label v-if="issues.length && rows.length"><input v-model="skip" :disabled="busy" type="checkbox">跳过 {{issues.length}} 条待修正记录，只导入有效题目</label>
-    <button class="primary" :disabled="!canSave" @click="save">{{busy ? '正在保存…' : '确认导入 '+rows.length+' 题'}}</button>
+    <button v-if="issues.length && !skip && filter!=='issue'" class="primary" :disabled="busy" @click="show('issue',0)">查看 {{issues.length}} 条待修正记录</button>
+    <button v-else class="primary" :disabled="!canSave" @click="save">{{busy ? '正在保存…' : '确认导入 '+rows.length+' 题'}}</button>
   </footer>
   <AppDialog v-if="confirmChange" heading="确认继续？" @close="respond(false)">
     <p>本次手动修改的题目将丢失。</p>

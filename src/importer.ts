@@ -18,40 +18,74 @@ function xml(bytes:Uint8Array) {
   return doc
 }
 const all=(node:Document|Element,name:string)=>Array.from(node.getElementsByTagNameNS('*',name))
-const value=(node:Element,name:string)=>all(node,name)[0]?.getAttribute('w:val') || ''
+const attr=(el:Element | undefined,name:string)=>el?.getAttributeNS(el.namespaceURI,name) || ''
+const value=(node:Element,name:string)=>attr(all(node,name)[0],'val')
+
+function listPrefix(bytes?:Uint8Array) {
+  const lists=new Map<string,{format:string,start:number,next:number}>()
+  if (bytes) {
+    const nums=xml(bytes)
+    const definitions=new Map(all(nums,'abstractNum').map(n=>[attr(n,'abstractNumId'),all(n,'lvl')]))
+    for (const num of all(nums,'num')) {
+      const id=attr(num,'numId')
+      const overrides=all(num,'lvlOverride')
+      for (const lvl of definitions.get(value(num,'abstractNumId')) || []) {
+        const level=attr(lvl,'ilvl')
+        const override=overrides.find(n=>attr(n,'ilvl')===level)
+        const start=Number((override && (value(override,'startOverride') || value(override,'start'))) || value(lvl,'start') || 1)
+        const format=(override && value(override,'numFmt')) || value(lvl,'numFmt')
+        lists.set(id+':'+level,{format,start,next:start})
+      }
+    }
+  }
+  // Some editors use independent lists for questions and their choices.
+  const activeLetters=new Set<{next:number,start:number}>()
+  return (p:Element,text:string)=>{
+    const id=value(p,'numId')
+    const level=Number(value(p,'ilvl'))
+    const list=lists.get(id+':'+level)
+    if (!list || !text || !Number.isInteger(level) || level<0 || level>8) return text
+    for (let i=level+1;i<=8;i++) {
+      const child=lists.get(id+':'+i)
+      if (child) child.next=child.start
+    }
+    const n=list.next++
+    if (list.format==='decimal') {
+      for (const letter of activeLetters) letter.next=letter.start
+      activeLetters.clear()
+      return /^(?:第\s*\d+\s*题|\d+[、.．](?!\d))/.test(text) ? text : n+'. '+text
+    }
+    if (/^(upper|lower)Letter$/.test(list.format)) {
+      activeLetters.add(list)
+      if (n<1 || n>26) throw Error('Word 选项编号异常，请检查列表起始值')
+      return /^[A-H][.、．:：]/i.test(text) ? text : String.fromCharCode(64+n)+'. '+text
+    }
+    return text
+  }
+}
 
 function word(files:Record<string,Uint8Array>):Source {
   if (!files['word/document.xml']) throw Error('缺少 Word 正文，请另存为 .docx')
   const doc=xml(files['word/document.xml'])
   const body=all(doc,'body')[0]
   if(!body) throw Error('Word 正文为空')
-  const formats=new Map<string,string>()
-  if (files['word/numbering.xml']) {
-    const nums=xml(files['word/numbering.xml'])
-    const definitions=new Map(all(nums,'abstractNum').map(n=>[n.getAttribute('w:abstractNumId'),all(n,'lvl')]))
-    for (const num of all(nums,'num')) {
-      for (const lvl of definitions.get(value(num,'abstractNumId')) || []) {
-        formats.set(num.getAttribute('w:numId')+':'+lvl.getAttribute('w:ilvl'),value(lvl,'numFmt'))
-      }
-    }
-  }
-  let serial=0, letter=0
+  const prefix=listPrefix(files['word/numbering.xml'])
   const paragraph=(p:Element)=>{
     let s=''
-    for (const el of all(p,'*')) {
-      if (el.localName==='t') s+=el.textContent
-      if (el.localName==='tab') s+='\t'
-      if (el.localName==='br' || el.localName==='cr') s+='\n'
+    for (const run of all(p,'r')) {
+      if (run.namespaceURI!==p.namespaceURI) continue
+      for (const el of Array.from(run.children)) {
+        if (el.localName==='t') s+=el.textContent
+        if (el.localName==='tab') s+='\t'
+        if (el.localName==='br' || el.localName==='cr') s+='\n'
+      }
     }
-    const key=value(p,'numId')+':'+(value(p,'ilvl') || '0')
-    const format=formats.get(key)
-    if (format==='decimal') { letter=0; return ++serial+'. '+s }
-    if (format==='upperLetter' || format==='lowerLetter') return String.fromCharCode(65+letter++)+'. '+s
-    letter=0
-    return s.trim()
+    return prefix(p,s.trim())
   }
   const tables:Table[]=[], lines:string[]=[]
-  for (const el of Array.from(body.children)) {
+  // Content controls may wrap whole paragraphs or tables; never read their cells twice.
+  for (const el of Array.from(body.querySelectorAll('p, tbl'))) {
+    if (el.namespaceURI!==body.namespaceURI || el.parentElement?.closest('tbl, p, del')) continue
     if (el.localName==='p') lines.push(paragraph(el))
     if (el.localName!=='tbl') continue
     const rows=all(el,'tr').map(tr=>all(tr,'tc').map(td=>all(td,'p').map(paragraph).join('\n').trim()))
@@ -68,7 +102,11 @@ export function pasted(text:string):Source {
   if (text.includes('\t')) {
     const rows=Papa.parse<string[]>(text,{delimiter:'\t'}).data.map(row=>row.map(x=>x.trim()))
     const table={name:'表格',rows}
-    if (detect(table).score>=5) return {tables:[table],text:''}
+    const filled=rows.filter(row=>row.some(Boolean))
+    const rectangular=filled.length>=2 && filled[0].length>=3 &&
+      filled.every(row=>row.length===filled[0].length && row.filter(Boolean).length>=2 &&
+        !row.some(cell=>/(?:答案|解析)\s*[:：】\]]/.test(cell)))
+    if (detect(table).score>=5 || rectangular) return {tables:[table],text:''}
   }
   return {tables:[],text}
 }

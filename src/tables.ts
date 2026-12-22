@@ -4,16 +4,17 @@ import { parseBlock, splitChoices } from './textQuestions'
 export interface Table { name:string; rows:string[][] }
 export const fields = ['题干','答案','题型','解析','选项',...labels]
 const aliases: Record<string,string> = {
-  题目:'题干',题目名称:'题干',题目内容:'题干',试题内容:'题干',题干内容:'题干',问题:'题干',问题描述:'题干',试题:'题干',内容:'题干',QUESTION:'题干',STEM:'题干',
+  试题题干:'题干',题目题干:'题干',题目:'题干',题目名称:'题干',题目内容:'题干',试题内容:'题干',题干内容:'题干',问题:'题干',问题描述:'题干',试题:'题干',内容:'题干',QUESTION:'题干',STEM:'题干',
   题型名称:'题型',类型:'题型',题目类型:'题型',试题类型:'题型',TYPE:'题型',
-  备选项:'选项',候选项:'选项',选项内容:'选项',全部选项:'选项',答案选项:'选项',OPTIONS:'选项',
-  正确答案:'答案',标准答案:'答案',参考答案:'答案',正确选项:'答案',答案内容:'答案',ANSWER:'答案',KEY:'答案',
+  参考选项:'选项',试题选项:'选项',备选项:'选项',候选项:'选项',选项内容:'选项',全部选项:'选项',答案选项:'选项',OPTIONS:'选项',
+  试题答案:'答案',题目答案:'答案',正确答案:'答案',标准答案:'答案',参考答案:'答案',正确选项:'答案',答案内容:'答案',ANSWER:'答案',KEY:'答案',
   答案解析:'解析',试题解析:'解析',题目解析:'解析',解题思路:'解析',解析内容:'解析',解释:'解析',EXPLANATION:'解析',
 }
 function column(value:string) {
-  const name=norm(value).replace(/\(.*?\)|[*:：]/g,'')
-  const letter = name.match(/^(?:选项|选项内容|答案|OPTION)?([A-H1-8])(?:选项|项)?$/)?.[1]
-  if (letter) return labels[Number(letter)-1] || letter
+  if (value.length>100) return ''
+  const name=norm(value).replace(/\(.*?\)|【.*?】|[*:]/g,'').replace(/[.、]$/,'')
+  const letter = name.match(/^(?:选项|选项内容|答案|OPTION)?([A-H1-8一二三四五六七八])(?:选项|项|选项内容|内容)?$/)?.[1]
+  if (letter) return labels[Number(letter)-1] || labels['一二三四五六七八'.indexOf(letter)] || letter
   return fields.includes(name) ? name : Object.hasOwn(aliases,name) ? aliases[name] : ''
 }
 
@@ -24,9 +25,23 @@ export function detect(table:Table) {
     const names=values.map(column)
     const score = (names.includes('题干')?5:0) + (names.includes('答案')?3:0)
       + (names.includes('选项') || names.includes('A') && names.includes('B') ? 2:0)
-    if (score>=5 && score>best) { best=score; row=i }
+    if (names.includes('题干') && score>best) { best=score; row=i }
   })
   return {row,columns:rows[row]?.map(column) || [],score:best}
+}
+
+// Prefer a populated bank over a cover sheet or an empty template. Ties keep workbook order.
+export function preferredSheet(tables:Table[], hasText:boolean) {
+  let selected=hasText ? -1 : 0, best=0
+  for (const [index,table] of tables.entries()) {
+    const {row,columns,score}=detect(table)
+    const stem=columns.indexOf('题干')
+    if (stem<0 || !table.rows.some((r,i)=>i>row && r[stem])) continue
+    const rank=columnProblem(columns) ? 1 : score
+    if (rank>best) { best=rank; selected=index }
+    if (best===10) break
+  }
+  return selected
 }
 
 function columnLetter(index:number) {
@@ -80,7 +95,7 @@ export function tableEntries(table:Table, first:number, columns:string[]): Entry
   const error=columnProblem(columns)
   if (error) throw Error(error)
   const optionColumns=[...labels].filter(c=>columns.includes(c)).map(c=>({
-    index:columns.indexOf(c), prefix:new RegExp('^'+c+'[.．、:：)）]\\s*','i'),
+    index:columns.indexOf(c), letter:c,
   }))
   for (let i=first+1;i<table.rows.length;i++) {
     const row=table.rows[i]
@@ -99,14 +114,19 @@ export function tableEntries(table:Table, first:number, columns:string[]): Entry
       if (!choices.length) choices=combined.split(/\r?\n|\||[;；]/).map(x=>x.trim())
       else if (parts.stem) problem='选项前有未识别的文字'
     } else {
-      choices=optionColumns.map(({index,prefix})=>(row[index] || '').replace(prefix,''))
+      choices=optionColumns.map(({index,letter})=>{
+        const value=row[index] || ''
+        const prefix=value.match(/^(?:[（(]([A-HＡ-Ｈａ-ｈ])[)）]|([A-HＡ-Ｈａ-ｈ])[.．、:：)）])\s*/i)
+        if (!prefix) return value
+        if (norm(prefix[1] || prefix[2])!==letter) {
+          problem='选项标号与所在列不符，请核对'
+          return value
+        }
+        return value.slice(prefix[0].length)
+      })
     }
-    if (!choices.some(Boolean)) {
-      const d=parseBlock(stem,source,kind,answer)
-      out.push(check({...d,explanation:explanation || d.explanation}))
-    } else {
-      out.push(check({source,stem,kind,choices,answer,explanation,problem}))
-    }
+    const d=parseBlock(stem,source,kind,answer,choices.some(Boolean) ? choices : undefined)
+    out.push(check({...d,explanation:explanation || d.explanation,problem:problem || d.problem}))
     if (out.length>10000) throw Error('超过 10,000 题，请拆分后导入')
   }
   if (!out.length) throw Error('没有找到题目，请检查起始行和所选列')

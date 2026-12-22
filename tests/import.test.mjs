@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runnerImport } from 'vite'
 
+const { module: { readSource, pasted } } = await runnerImport('./src/importer.ts')
 const { module: { textEntries } } = await runnerImport('./src/textQuestions.ts')
-const { module: { dataColumns, detect, tableEntries } } = await runnerImport('./src/tables.ts')
+const { module: { dataColumns, detect, preferredSheet, tableEntries } } = await runnerImport('./src/tables.ts')
 
 test('文末答案按题号匹配，保留题型、选项顺序与解析', () => {
   const rows = textEntries('2. 偶数？ A.2 B.3 C.4\n解析：能被 2 整除\n1. 一加一等于二。\n参考答案：1.对 2.CA')
@@ -73,4 +74,73 @@ test('混合编号保留第一道无编号题、后续带题型的题，以及�
   assert.deepEqual(rows.map(r => r.question?.answer), [0,1,0])
   assert.equal(rows[0].question.stem,'地球是行星。')
   assert.equal(rows[2].question.stem,'（　）月球是卫星。')
+})
+
+test('全角题号和文末多选不改变题干中的数字和单位', () => {
+  const rows=textEntries('第２题 额定值为１０Ａ？ A.是 B.否 C.未知\n１．题目？ A.甲 B.乙\n参考答案：\n１．Ｂ\n２．Ａ、Ｃ')
+  assert.deepEqual(rows.map(e=>e.question?.answer),[5,1])
+  assert.equal(rows[0].question.stem,'额定值为１０Ａ？')
+  const [literal]=textEntries('1. 电流？ A.10A B.20A\n答案：10A')
+  assert.equal(literal.question.answer,0)
+})
+
+test('分行答案、先解析后答案和连续的无编号题不会串题', () => {
+  const rows=textEntries('甲？\nA 甲\nB 乙\n解析：说明\n答案：\nB\n乙？ A.丙 B.丁\n【答案】A\n解析：理由\n丙\nA.甲 B.乙\n答案：B')
+  assert.deepEqual(rows.map(e=>[e.question?.stem,e.question?.answer,e.question?.explanation]),[
+    ['甲？',1,'说明'],['乙？',0,'理由'],['丙',1,''],
+  ])
+  assert.deepEqual(textEntries('甲（对）\n乙（错）\n丙（√）').map(e=>e.question?.answer),[0,1,0])
+  assert.equal(textEntries('判断内容\n答案：正确。')[0].question.kind,'判断题')
+})
+
+test('选项空缺、超过八项和解析后另写冲突答案要确认', () => {
+  const rows=textEntries('1. 甲？ A.甲 B.乙 C.\n答案：A\n2. 乙？ A.甲 B.乙 C.丙 D.丁 E.戊 F.己 G.庚 H.辛 I.壬\n答案：A\n3. 丙？ A.甲 B.乙\n答案：A\n解析：说明\n答案：B')
+  assert.equal(rows.length,3)
+  assert.match(rows[0].issue,/为空/)
+  assert.match(rows[1].issue,/8 个/)
+  assert.match(rows[2].issue,/不一致/)
+})
+
+test('跳过空模板，自动识别选项列，并核对题干、选项前缀和答案列', () => {
+  const header=['试题题干','选项一','选项B内容','试题答案（必填）']
+  const table={name:'试题',rows:[header,
+    ['第一题（B）','Ａ．甲','（Ｂ）乙','B'],
+    ['第二题（A）','甲','乙','B'],
+    ['第三题','B.位置错了','A.乙','A'],
+    ['第四题（B）','甲','乙',''],
+    ['单位为安培（A）。','甲','乙','B'],
+  ]}
+  assert.equal(preferredSheet([{name:'模板',rows:[header]},table],false),1)
+  assert.equal(preferredSheet([{name:'模板',rows:[header]}],true),-1)
+  const {row,columns}=detect(table)
+  const rows=tableEntries(table,row,columns)
+  assert.deepEqual(rows[0].question.choices,['甲','乙'])
+  assert.equal(rows[0].question.stem,'第一题（　）')
+  assert.match(rows[1].issue,/不一致/)
+  assert.match(rows[2].issue,/所在列/)
+  assert.equal(rows[3].question.answer,1)
+  assert.equal(rows[4].question.stem,'单位为安培（A）。')
+})
+
+test('TXT 文件识别 UTF-16 与国标编码，表格粘贴保留无表头的首行', async () => {
+  const utf16=new File([Buffer.from('\uFEFF1. 甲（对）','utf16le')],'题库.TXT')
+  const gbk=new File([Uint8Array.of(49,46,0xbc,0xd7,40,0xb6,0xd4,41)],'题库.txt')
+  for (const file of [utf16,gbk]) {
+    const {text}=await readSource(file)
+    assert.equal(textEntries(text)[0].question.answer,0)
+  }
+  const {tables}=pasted('甲题\t甲\t乙\tB\n乙题\t丙\t丁\tA')
+  assert.equal(detect(tables[0]).row,-1)
+  assert.equal(tables[0].rows[0][0],'甲题')
+  assert.equal(pasted('1. 甲题\tA.甲\tB.乙\t答案：B\n2. 乙题\tA.丙\tB.丁\t答案：A').tables.length,0)
+})
+
+test('CSV 引号中的逗号和换行不能截断题目，空文件给出明确提示', async () => {
+  const csv=new File(['题目,选项,答案,解析\r\n"甲,乙","A.甲\nB.乙",B,"第一行\n第二行"'],'题库.csv')
+  const {tables:[table]}=await readSource(csv)
+  const {row,columns}=detect(table)
+  const [entry]=tableEntries(table,row,columns)
+  assert.equal(entry.question.stem,'甲,乙')
+  assert.equal(entry.question.explanation,'第一行\n第二行')
+  await assert.rejects(readSource(new File([],'空白.txt')),/文件为空/)
 })
