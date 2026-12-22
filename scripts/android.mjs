@@ -20,6 +20,7 @@ if (win && !read(props).includes('android.overridePathCheck=true')) {
   update(props, read(props)+'\nandroid.overridePathCheck=true\n')
 }
 const res = join(root,'app/src/main/res')
+copyFileSync('src-tauri/PickerPlugin.kt', join(root,'app/src/main/java/PickerPlugin.kt'))
 cpSync('src-tauri/icons/android', res, {recursive:true})
 const icon = join(res,'mipmap-anydpi-v26/ic_launcher.xml')
 copyFileSync(icon, join(res,'mipmap-anydpi-v26/ic_launcher_round.xml'))

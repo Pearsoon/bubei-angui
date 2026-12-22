@@ -2,7 +2,21 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runnerImport } from 'vite'
 
-const { module: { readSource, pasted } } = await runnerImport('./src/importer.ts')
+const { module: { readSource: decodeSource, pasted } } = await runnerImport('./src/importer.ts')
+const readSource = async file => decodeSource(file.name, new Uint8Array(await file.arrayBuffer()))
+const { module: { unpack } } = await runnerImport('./src/office.ts')
+
+test('原生导入保留空行、空列、特殊字符及多个工作表', () => {
+  const num = n => Buffer.from([n,0,0,0])
+  const str = s => Buffer.concat([num(Buffer.byteLength(s)),Buffer.from(s)])
+  const packet = Buffer.concat([str('试题.xls'),Buffer.from([1]),str(''),str('提示'),
+    str('一'),num(2),num(0),num(2),str(''),str('题\n干\t𠮷'),str('二'),num(1),num(1),str('A')])
+  const {name,source} = unpack(Uint8Array.from(packet).buffer)
+  assert.equal(name,'试题.xls')
+  assert.equal(source.notice,'提示')
+  assert.deepEqual(source.tables,[{name:'一',rows:[[],['','题\n干\t𠮷']]},{name:'二',rows:[['A']]}])
+  assert.throws(()=>unpack(Uint8Array.from(packet.subarray(0,-1)).buffer))
+})
 const { module: { textEntries } } = await runnerImport('./src/textQuestions.ts')
 const { module: { dataColumns, detect, preferredSheet, tableEntries } } = await runnerImport('./src/tables.ts')
 

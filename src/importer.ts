@@ -1,6 +1,7 @@
 import { delimited } from './delimited'
 import { unzipSync } from 'fflate'
-import { readOffice } from './office'
+import { invoke } from '@tauri-apps/api/core'
+import { unpack } from './office'
 import { detect, type Table } from './tables'
 
 export interface Source { tables:Table[]; text:string; notice?:string }
@@ -118,11 +119,17 @@ export function pasted(text:string):Source {
   return {tables:[],text}
 }
 
-export async function readSource(file:File):Promise<Source> {
-  if (file.size>10*1024*1024) throw Error('文件超过 10 MB，请拆分后导入')
-  if (!file.size) throw Error('文件为空')
-  const bytes=new Uint8Array(await file.arrayBuffer())
-  const ext=file.name.split('.').pop()?.toLowerCase()
+export async function pickSource() {
+  const result = await invoke<ArrayBuffer | number[]>('pick_source')
+  const buffer = result instanceof ArrayBuffer ? result : Uint8Array.from(result).buffer
+  if (!buffer.byteLength) return
+  const file = unpack(buffer)
+  return { name:file.name, source:file.source ?? readSource(file.name, file.bytes!) }
+}
+
+export function readSource(name:string, bytes:Uint8Array):Source {
+  if (!bytes.length) throw Error('文件为空')
+  const ext=name.split('.').pop()?.toLowerCase()
   if (ext==='txt') return pasted(decode(bytes))
   if (ext==='csv') {
     const content=decode(bytes)
@@ -139,14 +146,6 @@ export async function readSource(file:File):Promise<Source> {
       return ['word/document.xml','word/numbering.xml'].includes(f.name)
     }})
     if (files['word/document.xml']) return word(files)
-  }
-  if (ext==='doc' || ext==='docx') {
-    try { return await readOffice(file, true) }
-    catch { throw Error('无法读取该 Word 文件，请另存为 .docx 或复制正文粘贴识别') }
-  }
-  if (ext==='xls' || ext==='xlsx') {
-    try { return await readOffice(file, false) }
-    catch { throw Error('无法读取表格，请检查文件范围、格式或加密状态，也可以复制粘贴表格') }
   }
   throw Error('请选择 Excel、Word、CSV 或 TXT 文件')
 }

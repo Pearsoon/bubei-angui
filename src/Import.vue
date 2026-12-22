@@ -3,7 +3,7 @@ import { ref, shallowRef, computed, onMounted, nextTick } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
-import { pasted, readSource, type Source } from './importer'
+import { pasted, pickSource, type Source } from './importer'
 import { columnProblem, dataColumns, detect, fieldName, fields, preferredSheet, tableEntries } from './tables'
 import { textEntries } from './textQuestions'
 import { answerLetters, labels, questionKinds } from './question'
@@ -12,7 +12,6 @@ import { scale } from './study'
 import AppDialog from './AppDialog.vue'
 
 const router = useRouter()
-const input = ref<HTMLInputElement>()
 const title = ref('')
 const filename = ref('')
 const notice = ref('')
@@ -158,24 +157,22 @@ function chooseSheet() {
   }
   return parseEntries()
 }
-async function loadSource(file?:File) {
+async function loadSource() {
   if (busy.value) return
   busy.value=true
   notice.value=failure.value=''
   try {
-    filename.value=file?.name || '粘贴题库'
+    const file=paste.value ? { name:'粘贴题库', source:pasted(raw.value) } : await pickSource()
+    if (!file) return
+    filename.value=file.name
     title.value=filename.value.replace(/\.[^.]*$/,'').trim().slice(0,60) || '新题库'
-    const data=file ? await readSource(file) : pasted(raw.value)
+    const data=file.source
     if (!data.tables.length && !data.text.trim()) throw Error('没有读到文字内容，请检查文件或直接粘贴题目')
     source.value=data
     sheetIndex.value=preferredSheet(data.tables,!!data.text.trim())
     await chooseSheet()
-  } catch(e) { failure.value=(e as Error).message }
+  } catch(e) { failure.value=e instanceof Error ? e.message : String(e) }
   finally { busy.value=false }
-}
-function pickFile() {
-  const file=input.value?.files?.[0]
-  if (file) { input.value!.value=''; void loadSource(file) }
 }
 function openEditor(e:Entry) {
   editIndex.value=entries.value.indexOf(e)
@@ -204,7 +201,12 @@ async function save() {
   busy.value=true
   failure.value=''
   try {
-    await invoke('import_bank',{title:title.value.trim(),rows:review.value.rows})
+    const rows=review.value.rows
+    const batch=256
+    for (let offset=0; offset<rows.length; offset+=batch) {
+      await invoke('import_bank',{title:title.value.trim(),offset,
+        rows:rows.slice(offset,offset+batch),complete:offset+batch>=rows.length})
+    }
     edited.value=false
   } catch {
     failure.value='保存失败，请检查题库名称或磁盘空间。'
@@ -220,7 +222,6 @@ async function save() {
     {{showColumns ? '确认每列内容' : source ? '核对题库' : '导入题库'}}<span />
   </header>
   <main ref="content" class="importer" :inert="busy">
-    <input ref="input" type="file" hidden accept=".xlsx,.xls,.csv,.docx,.doc,.txt" @change="pickFile">
     <template v-if="!source">
       <div class="switcher">
         <button :class="{on:!paste}" @click="paste=false;reset()"><Files/>本地文件</button>
@@ -230,7 +231,7 @@ async function save() {
         <textarea v-model="raw" class="paste" placeholder="把题目、选项、答案和解析粘贴到这里，也可以粘贴表格。" />
         <button class="primary" :disabled="busy || !raw.trim()" @click="loadSource()">开始识别</button>
       </template>
-      <button v-else :disabled="busy" class="filebox" @click="input?.click()">
+      <button v-else :disabled="busy" class="filebox" @click="loadSource">
         <FileUp/><b>{{busy ? '正在本机识别…' : '选择本地文件'}}</b>
         <small>Word、TXT、Excel、CSV · 最大 10 MB</small>
       </button>

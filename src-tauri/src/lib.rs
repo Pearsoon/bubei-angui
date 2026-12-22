@@ -1,5 +1,6 @@
 mod banks;
 mod office;
+mod picker;
 mod study;
 
 use rusqlite::Connection;
@@ -17,14 +18,12 @@ async fn run_task(task: Box<dyn FnOnce() -> DbReply + Send>) -> DbReply {
 }
 
 #[tauri::command]
-async fn parse_office(data: String, word: bool) -> DbReply {
-    use base64::prelude::*;
+async fn pick_source(window: tauri::WebviewWindow) -> DbReply {
     run_task(Box::new(move || {
-        if data.len() > 10_485_760_usize.div_ceil(3) * 4 {
-            return Err("文件超过 10 MB");
-        }
-        let bytes = BASE64_STANDARD.decode(data).map_err(|_| "无效文件")?;
-        office::parse(&bytes, word)?.body().map_err(|_| "文档转换失败")
+        let Some((name, file)) = picker::open(window)? else {
+            return Ok(InvokeResponseBody::Raw(Vec::new()));
+        };
+        office::read(&name, file).map(InvokeResponseBody::Raw)
     }))
     .await
 }
@@ -93,12 +92,33 @@ fn save_template(app: tauri::AppHandle) -> Result<String, String> {
     Err("无法保存到下载目录，请检查写入权限".into())
 }
 
+#[derive(Default)]
+struct Pending(Mutex<Vec<banks::Question>>);
+
 #[tauri::command]
 async fn import_bank(
     db: State<'_, Database>,
+    pending: State<'_, Pending>,
     title: String,
     rows: Vec<banks::Question>,
+    offset: usize,
+    complete: bool,
 ) -> DbReply {
+    let rows = {
+        let mut batch = pending.0.lock().map_err(|_| "导入失败")?;
+        if offset == 0 {
+            batch.clear();
+        }
+        if batch.len() != offset || offset + rows.len() > 10_000 {
+            batch.clear();
+            return Err("题目数量异常，请拆分后导入");
+        }
+        batch.extend(rows);
+        if !complete {
+            return Ok(InvokeResponseBody::Json("null".into()));
+        }
+        std::mem::take(&mut *batch)
+    };
     db.run(move |conn| banks::import(conn, &title, &rows)).await
 }
 
@@ -188,7 +208,11 @@ fn window_scale(window: tauri::WebviewWindow, percent: u32, initial: bool) -> Re
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(picker::plugin());
+    builder
+        .manage(Pending::default())
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             #[cfg(windows)]
@@ -206,7 +230,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             overview,
             save_template,
-            parse_office,
+            pick_source,
             import_bank,
             bank_titles,
             select_bank,

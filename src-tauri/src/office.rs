@@ -1,5 +1,4 @@
 use calamine::{Data, DataRef, Reader, Xls, Xlsx};
-use serde::Serialize;
 use std::io::{Cursor, Read};
 
 const LIMIT: usize = 10 * 1024 * 1024;
@@ -8,17 +7,70 @@ const CHECK_FORMAT: &str = "部分数字按原始值读取，请核对前导零�
 const TOO_LARGE: &str = "表格范围过大，请去掉空白行列或拆分工作表";
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Serialize, Default)]
+#[derive(Default)]
 pub struct Source {
     text: String,
     tables: Vec<Table>,
     notice: &'static str,
 }
 
-#[derive(Serialize)]
 struct Table {
     name: String,
     rows: Vec<Vec<String>>,
+}
+
+// Little-endian counts and UTF-8 byte lengths. Empty rows and cells stay distinct.
+fn field(out: &mut Vec<u8>, value: &str) {
+    out.extend_from_slice(&(value.len() as u32).to_le_bytes());
+    out.extend_from_slice(value.as_bytes());
+}
+
+pub fn read(name: &str, reader: impl Read) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(LIMIT as u64 + 1).read_to_end(&mut bytes).map_err(|_| "文件读取失败")?;
+    if bytes.is_empty() {
+        return Err("文件为空");
+    }
+    if bytes.len() > LIMIT {
+        return Err("文件超过 10 MB，请拆分后导入");
+    }
+    let ext = name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+    let mut out = Vec::with_capacity(bytes.len());
+    field(&mut out, name);
+    let mut raw = matches!(ext.as_str(), "csv" | "txt");
+    if !raw && bytes.starts_with(b"PK") {
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).map_err(|_| INVALID)?;
+        let mut remaining = 80u64 * 1024 * 1024;
+        raw = archive.file_names_raw().any(|file| file == b"word/document.xml");
+        for i in 0..archive.len() {
+            let size = archive.by_index_raw(i).map_err(|_| INVALID)?.size();
+            remaining = remaining.checked_sub(size).ok_or("文档解压后过大，请拆分文件")?;
+        }
+    }
+    if raw {
+        out.push(0);
+        out.extend_from_slice(&bytes);
+        return Ok(out);
+    }
+    let source = match ext.as_str() {
+        "doc" | "docx" => parse(&bytes, true).map_err(|_| "无法读取该 Word 文件，请另存为 .docx 或复制正文粘贴识别")?,
+        "xls" | "xlsx" => parse(&bytes, false)?,
+        _ => return Err("请选择 Excel、Word、CSV 或 TXT 文件"),
+    };
+    out.push(1);
+    field(&mut out, &source.text);
+    field(&mut out, source.notice);
+    for table in source.tables {
+        field(&mut out, &table.name);
+        out.extend_from_slice(&(table.rows.len() as u32).to_le_bytes());
+        for row in table.rows {
+            out.extend_from_slice(&(row.len() as u32).to_le_bytes());
+            for cell in row {
+                field(&mut out, &cell);
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub fn parse(bytes: &[u8], word: bool) -> Result<Source> {
@@ -243,6 +295,16 @@ fn legacy_text(bytes: &[u8]) -> Result<String> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn bounded_stream_and_file_types() {
+        assert_eq!(read("a.xls", &[][..]), Err("文件为空"));
+        assert!(read("a.txt", std::io::repeat(1)).is_err());
+        assert_eq!(read("a.txt", &b"abc"[..]).unwrap(), b"\x05\0\0\0a.txt\0abc");
+        let packet = read("a.XLSX", &include_bytes!("../template.xlsx")[..]).unwrap();
+        assert_eq!(packet[10], 1);
+        assert!(packet.windows(6).any(|s| s == "题干".as_bytes()));
+    }
 
     #[test]
     fn empty_template_keeps_header_and_instructions() {
