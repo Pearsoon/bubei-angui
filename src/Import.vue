@@ -201,7 +201,7 @@ async function save() {
   busy.value=true
   failure.value=''
   try {
-    await invoke('import_bank',{title:title.value.trim(),rows:review.rows})
+    await invoke('import_bank',{title:title.value.trim(),rows:review.value.rows})
     edited.value=false
   } catch {
     failure.value='保存失败，请检查题库名称或磁盘空间。'
