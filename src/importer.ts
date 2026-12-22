@@ -1,5 +1,6 @@
 import { delimited } from './delimited'
 import { unzipSync } from 'fflate'
+import { readOffice } from './office'
 import { detect, type Table } from './tables'
 
 export interface Source { tables:Table[]; text:string; notice?:string }
@@ -140,11 +141,11 @@ export async function readSource(file:File):Promise<Source> {
     if (files['word/document.xml']) return word(files)
   }
   if (ext==='doc' || ext==='docx') {
-    try { return {text:(await import('./office')).legacyText(bytes),tables:[]} }
+    try { return await readOffice(file, true) }
     catch { throw Error('无法读取该 Word 文件，请另存为 .docx 或复制正文粘贴识别') }
   }
   if (ext==='xls' || ext==='xlsx') {
-    try { return {tables:(await import('./office')).sheets(bytes),text:''} }
+    try { return await readOffice(file, false) }
     catch { throw Error('无法读取表格，请检查文件范围、格式或加密状态，也可以复制粘贴表格') }
   }
   throw Error('请选择 Excel、Word、CSV 或 TXT 文件')

@@ -1,4 +1,5 @@
 mod banks;
+mod office;
 mod study;
 
 use rusqlite::Connection;
@@ -12,7 +13,20 @@ type DbReply = Result<InvokeResponseBody, &'static str>;
 async fn run_task(task: Box<dyn FnOnce() -> DbReply + Send>) -> DbReply {
     tauri::async_runtime::spawn_blocking(task)
         .await
-        .map_err(|_| "数据库任务未完成，请重试")?
+        .map_err(|_| "后台任务未完成，请重试")?
+}
+
+#[tauri::command]
+async fn parse_office(data: String, word: bool) -> DbReply {
+    use base64::prelude::*;
+    run_task(Box::new(move || {
+        if data.len() > 10_485_760_usize.div_ceil(3) * 4 {
+            return Err("文件超过 10 MB");
+        }
+        let bytes = BASE64_STANDARD.decode(data).map_err(|_| "无效文件")?;
+        office::parse(&bytes, word)?.body().map_err(|_| "文档转换失败")
+    }))
+    .await
 }
 
 struct Database(Arc<Mutex<Connection>>);
@@ -192,6 +206,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             overview,
             save_template,
+            parse_office,
             import_bank,
             bank_titles,
             select_bank,

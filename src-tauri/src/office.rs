@@ -1,0 +1,288 @@
+use calamine::{Data, DataRef, Reader, Xls, Xlsx};
+use serde::Serialize;
+use std::io::{Cursor, Read};
+
+const LIMIT: usize = 10 * 1024 * 1024;
+const INVALID: &str = "文档格式异常或已加密";
+const TOO_LARGE: &str = "表格范围过大，请去掉空白行列或拆分工作表";
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Serialize, Default)]
+pub struct Source {
+    text: String,
+    tables: Vec<Table>,
+}
+
+#[derive(Serialize)]
+struct Table {
+    name: String,
+    rows: Vec<Vec<String>>,
+}
+
+pub fn parse(bytes: &[u8], word: bool) -> Result<Source> {
+    if bytes.is_empty() || bytes.len() > LIMIT {
+        return Err(INVALID);
+    }
+    let mut source = Source::default();
+    if word {
+        source.text = legacy_text(bytes)?;
+    } else if bytes.starts_with(b"PK") {
+        source.tables = xlsx(bytes)?;
+    } else {
+        source.tables = xls(bytes)?;
+    }
+    Ok(source)
+}
+
+// Count the bounding rectangle, including sparse rows, before growing output.
+fn area(row: usize, width: usize, budget: usize) -> Result<usize> {
+    if width == 0 || width > 256 || row >= budget / width {
+        return Err(TOO_LARGE);
+    }
+    Ok((row + 1) * width)
+}
+
+fn xls(bytes: &[u8]) -> Result<Vec<Table>> {
+    let mut book = Xls::new(Cursor::new(bytes)).map_err(|_| INVALID)?;
+    let mut tables = Vec::new();
+    let mut budget = 2_000_000;
+    for name in book.sheet_names() {
+        let range = book.worksheet_range(&name).map_err(|_| INVALID)?;
+        let Some((last, col)) = range.end() else {
+            continue;
+        };
+        budget -= area(last as usize, col as usize + 1, budget)?;
+        let mut rows = vec![Vec::new(); range.start().unwrap().0 as usize];
+        rows.extend(
+            range
+                .rows()
+                .map(|r| r.iter().map(|v| display(v, "")).collect()),
+        );
+        tables.push(Table { name, rows });
+    }
+    Ok(tables)
+}
+
+fn xlsx(bytes: &[u8]) -> Result<Vec<Table>> {
+    let mut book = Xlsx::new(Cursor::new(bytes)).map_err(|_| INVALID)?;
+    let mut tables = Vec::new();
+    let mut budget = 2_000_000;
+    for name in book.sheet_names() {
+        let mut reader = book.worksheet_cells_reader(&name).map_err(|_| INVALID)?;
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        let (mut first, mut width) = (256, 0);
+        while let Some((cell, id)) = reader.next_cell_with_style_id().map_err(|_| INVALID)? {
+            if matches!(cell.get_value(), DataRef::Empty) {
+                continue;
+            }
+            let (r, c) = cell.get_position();
+            let (r, c) = (r as usize, c as usize);
+            first = first.min(c);
+            width = width.max(c + 1);
+            area(r.max(rows.len().saturating_sub(1)), width, budget)?;
+            if r >= rows.len() {
+                rows.resize_with(r + 1, Vec::new);
+            }
+            let row = &mut rows[r];
+            if c >= row.len() {
+                row.resize_with(c + 1, String::new);
+            }
+            let fmt = reader
+                .styles()
+                .get(id)
+                .and_then(|s| s.number_format.as_ref())
+                .map_or("", |n| n.format_code.as_str());
+            row[c] = match cell.get_value() {
+                DataRef::SharedString(s) => s.trim().to_owned(),
+                DataRef::String(s) => s.trim().to_owned(),
+                value => display(&Data::from(value.clone()), fmt),
+            };
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        budget -= rows.len() * width;
+        for row in &mut rows {
+            row.resize_with(width, String::new);
+            row.drain(..first);
+        }
+        tables.push(Table { name, rows });
+    }
+    Ok(tables)
+}
+
+// Preserve common quiz codes (001), fixed decimals and percentages.
+fn display(value: &Data, fmt: &str) -> String {
+    match value {
+        Data::String(s) => s.trim().to_owned(),
+        Data::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
+        Data::Error(_) | Data::Empty => String::new(),
+        Data::Float(n) if !fmt.is_empty() => {
+            let pattern = fmt.strip_suffix('%').unwrap_or(fmt);
+            let (whole, decimal) = pattern.split_once('.').unwrap_or((pattern, ""));
+            if whole.is_empty()
+                || pattern.len() > 24
+                || !whole.bytes().chain(decimal.bytes()).all(|c| c == b'0')
+            {
+                return n.to_string();
+            }
+            let percent = pattern != fmt;
+            let n = if percent { n * 100.0 } else { *n };
+            let width = pattern.len() + usize::from(n.is_sign_negative());
+            let precision = decimal.len();
+            let mut s = format!("{n:0width$.precision$}");
+            if percent {
+                s.push('%');
+            }
+            s
+        }
+        _ => value.to_string(),
+    }
+}
+
+fn read_u16(bytes: &[u8], at: usize) -> Result<u16> {
+    let data = bytes.get(at..at + 2).ok_or(INVALID)?;
+    Ok(u16::from_le_bytes([data[0], data[1]]))
+}
+
+fn read_u32(bytes: &[u8], at: usize) -> Result<usize> {
+    let data = bytes.get(at..at + 4).ok_or(INVALID)?;
+    Ok(u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize)
+}
+
+// Word 97–2003: follow the main story's piece table, ignoring deleted text.
+fn legacy_text(bytes: &[u8]) -> Result<String> {
+    let mut doc = cfb::CompoundFile::open(Cursor::new(bytes)).map_err(|_| INVALID)?;
+    let mut stream = |name: &str| -> Result<Vec<u8>> {
+        let mut input = doc.open_stream(name).map_err(|_| INVALID)?;
+        if input.len() > bytes.len() as u64 {
+            return Err(INVALID);
+        }
+        let mut data = Vec::with_capacity(input.len() as usize);
+        input.read_to_end(&mut data).map_err(|_| INVALID)?;
+        Ok(data)
+    };
+    let word = stream("WordDocument")?;
+    let flags = read_u16(&word, 10)?;
+    if read_u16(&word, 0)? != 0xa5ec || flags & 0x0100 != 0 || read_u16(&word, 2)? < 0xc1 {
+        return Err(INVALID);
+    }
+    let table = stream(if flags & 0x200 != 0 {
+        "1Table"
+    } else {
+        "0Table"
+    })?;
+    let total = read_u32(&word, 76)?;
+    if total > 8_000_000 {
+        return Err(INVALID);
+    }
+    let offset = read_u32(&word, 418)?;
+    let size = read_u32(&word, 422)?;
+    let mut clx = table
+        .get(offset..)
+        .and_then(|s| s.get(..size))
+        .ok_or(INVALID)?;
+    while clx.first() == Some(&1) {
+        clx = clx.get(3 + read_u16(clx, 1)? as usize..).ok_or(INVALID)?;
+    }
+    if clx.first() != Some(&2) {
+        return Err(INVALID);
+    }
+    let len = read_u32(clx, 1)?;
+    let plc = clx[5..].get(..len).ok_or(INVALID)?;
+    if len < 16 || (len - 4) % 12 != 0 {
+        return Err(INVALID);
+    }
+    let count = (len - 4) / 12;
+    let mut pos = 0;
+    let mut text = String::new();
+    for i in 0..count {
+        if pos == total {
+            break;
+        }
+        let end = read_u32(plc, 4 * i + 4)?.min(total);
+        if read_u32(plc, 4 * i)? != pos || end <= pos {
+            return Err(INVALID);
+        }
+        let fc = read_u32(plc, (count + 1) * 4 + i * 8 + 2)?;
+        let compressed = fc & 0x40000000 != 0;
+        let start = (fc & 0x3fffffff) / if compressed { 2 } else { 1 };
+        let size = (end - pos) * if compressed { 1 } else { 2 };
+        let part = word.get(start..start + size).ok_or(INVALID)?;
+        let encoding = if compressed {
+            encoding_rs::WINDOWS_1252
+        } else {
+            encoding_rs::UTF_16LE
+        };
+        text.push_str(&encoding.decode_without_bom_handling(part).0);
+        pos = end;
+    }
+    if pos != total {
+        return Err(INVALID);
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn empty_template_keeps_header_and_instructions() {
+        let source = parse(include_bytes!("../template.xlsx"), false).unwrap();
+        assert_eq!(source.tables.len(), 2);
+        assert_eq!(source.tables[0].rows.len(), 1);
+        assert_eq!(source.tables[0].rows[0][1], "题干");
+        assert_eq!(source.tables[0].rows[0][10], "答案");
+    }
+
+    #[test]
+    fn limit_sparse_rows_and_preserve_common_formats() {
+        assert_eq!(area(9999, 200, 2_000_000), Ok(2_000_000));
+        assert!(area(10000, 200, 2_000_000).is_err());
+        assert!(area(0, 257, 2_000_000).is_err());
+        assert_eq!(display(&Data::Float(1.0), "000"), "001");
+        assert_eq!(display(&Data::Float(0.5), "0%"), "50%");
+        assert_eq!(display(&Data::Float(1.0), "0.00"), "1.00");
+    }
+
+    // A compressed western piece followed by UTF-16 Chinese text.
+    fn doc(encrypted: bool, offset: u32) -> Vec<u8> {
+        let mut word = vec![0; 524];
+        word[..4].copy_from_slice(&[0xec, 0xa5, 0xc1, 0]);
+        word[11] = if encrypted { 3 } else { 2 };
+        word[76] = 4;
+        word[422] = 33;
+        word[512..514].copy_from_slice(b"A.");
+        word[516..518].copy_from_slice(&('答' as u16).to_le_bytes());
+        word[518..520].copy_from_slice(&('案' as u16).to_le_bytes());
+        word[520..524].copy_from_slice(b"junk");
+        let mut table = vec![0; 33];
+        table[0] = 2;
+        table[1] = 28;
+        table[9] = 2;
+        table[13] = 6;
+        table[19..23].copy_from_slice(&0x40000400u32.to_le_bytes());
+        table[27..31].copy_from_slice(&offset.to_le_bytes());
+        let mut doc = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        doc.create_stream("WordDocument")
+            .unwrap()
+            .write_all(&word)
+            .unwrap();
+        doc.create_stream("1Table")
+            .unwrap()
+            .write_all(&table)
+            .unwrap();
+        doc.into_inner().into_inner()
+    }
+
+    #[test]
+    fn only_read_active_word_pieces_and_reject_invalid_files() {
+        assert_eq!(legacy_text(&doc(false, 516)).unwrap(), "A.答案");
+        assert!(legacy_text(&doc(true, 516)).is_err());
+        assert!(legacy_text(&doc(false, 4096)).is_err());
+        assert!(parse(b"PK\x03\x04", false).is_err());
+        assert!(parse(b"truncated", false).is_err());
+    }
+}
