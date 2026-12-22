@@ -59,7 +59,7 @@ GitHub Actions：推送到 master、experiment/rust-office 分支或推送 v 开
 
 Windows 任务同时检查题库识别和 SQLite 练习逻辑。发布构建启用完整链接时优化，以较长编译时间换取更小的程序。Actions 缓存 npm、Rust 和 Android Gradle 依赖。安卓打包遇到 HTTP 429 时最多再试两次，分别等待 30、60 秒；其他错误直接停止。
 
-两端共用内置 SQLite。`.cargo/config.toml` 关闭了未用的全文检索、空间索引、DBSTAT 和 Soundex，保留题库迁移及判题所需的 JSON 支持。Tauri 按静态权限裁剪插件命令；新增插件或动态授权时需核对所需权限。
+两端共用内置 SQLite，使用单个私有连接。`.cargo/config.toml` 关闭了未用的全文检索、空间索引、DBSTAT、Soundex、STAT4、列来源查询、共享缓存和动态扩展加载，保留题库迁移及判题所需的 JSON 支持。Tauri 按静态权限裁剪插件命令；新增插件或动态授权时需核对所需权限。
 
 APK 使用测试签名。本地复用 .tools/android/debug.keystore，云端默认每次新建，签名不同不能覆盖安装。要覆盖本地测试版，将该文件的 Base64 内容存到仓库 Actions Secret `ANDROID_TEST_KEYSTORE_BASE64`。不要提交密钥或把测试签名用于商店发布。
 
