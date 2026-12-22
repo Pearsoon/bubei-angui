@@ -1,9 +1,20 @@
 name: Build
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 构建平台
+        type: choice
+        default: all
+        options: [all, windows, android]
   push:
     branches: [master, experiment/rust-office]
     tags: ['v*']
+    paths-ignore: ['**/*.md', 'docs/**']
+
+concurrency:
+  group: build-${{ github.event_name }}-${{ github.ref }}-${{ inputs.platform || 'all' }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
 
 permissions:
   contents: read
@@ -14,21 +25,13 @@ env:
 
 jobs:
   build:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.platform }} build
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            name: windows-x64
-            files: |
-              release/*-setup.exe
-              release/*.zip
-          - os: ubuntu-latest
-            name: android-arm64-test
-            files: release/*.apk
-    runs-on: ${{ matrix.os }}
+        platform: ${{ fromJSON(inputs.platform == 'windows' && '["windows"]' || inputs.platform == 'android' && '["android"]' || '["windows","android"]') }}
+    runs-on: ${{ matrix.platform == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -39,18 +42,17 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Test question recognition
-        if: runner.os == 'Windows'
         run: npm test
       - run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-      - if: runner.os == 'Windows'
+      - if: matrix.platform == 'windows'
         run: npm run win
       - name: Test local database and practice rounds
-        if: runner.os == 'Windows'
+        if: matrix.platform == 'windows'
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib --release --locked
-      - if: runner.os == 'Linux'
+      - if: matrix.platform == 'android'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -60,12 +62,12 @@ jobs:
             package-lock.json
             src-tauri/Cargo.lock
             scripts/android.mjs
-      - if: runner.os == 'Linux'
+      - if: matrix.platform == 'android'
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;${{ env.NDK_VERSION }}'
       - name: Build and verify Android APK
-        if: runner.os == 'Linux'
+        if: matrix.platform == 'android'
         env:
           TEST_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE_BASE64 }}
         shell: bash
@@ -87,9 +89,13 @@ jobs:
             grep -Eq 'Received status code 429|429 Too Many Requests' "$log" || exit 1
           done
           exit 1
+      - name: Verify platform, package contents and sizes
+        id: verify
+        run: node scripts/verify.mjs ${{ matrix.platform }}
+      - run: git diff --exit-code -- src-tauri/Cargo.lock package-lock.json
       - uses: actions/upload-artifact@v6
         with:
-          name: ${{ matrix.name }}
-          path: ${{ matrix.files }}
+          name: ${{ matrix.platform == 'windows' && 'windows-x64' || 'android-arm64-test' }}
+          path: ${{ steps.verify.outputs.files }}
           if-no-files-found: error
           retention-days: 14

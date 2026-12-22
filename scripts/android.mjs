@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 const env = process.env
-env.BUBEI_ANDROID = '1'
 const win = process.platform === 'win32'
 if (!env.ANDROID_HOME) throw new Error('Set ANDROID_HOME to the Android SDK directory.')
 const run = (exe, ...args) => execFileSync(exe, args, {stdio:'inherit'})

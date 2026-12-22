@@ -48,14 +48,19 @@
 | --- | --- |
 | `npm run desktop` | 运行带原生数据库的开发版 |
 | `npm test` | 题库解析、答案匹配和选项列回归测试 |
-| `npm run build` | Vue 类型检查与前端构建；仅打开网页不能调用 SQLite |
+| `npm run build` | 桌面前端类型检查与构建，输出 dist/desktop |
+| `npm run dev:android` / `npm run build -- --mode android` | 手机页面预览 / 构建，输出 dist/android；网页预览不含原生 SQLite 和文件选择器 |
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib` | 数据库事务、继续练习和复习测试 |
 | `npm run win` | Windows MSVC 环境一次生成 NSIS 安装包和便携 ZIP，输出到 release |
 | `npm run apk` | 自动初始化、同步小折图标、打包 ARM64 测试版并验证签名，输出到 release |
 
 Android 环境：JDK 21、Android SDK 36、Build Tools 36.0.0、NDK r28c，设置 ANDROID_HOME、NDK_HOME，再运行 `rustup target add aarch64-linux-android`。生成的安卓工程不入库，需长期保留的配置在 scripts/android.mjs 中维护。
 
-GitHub Actions：推送到 master、experiment/rust-office 分支或推送 v 开头的标签时自动构建，也可在 Actions → Build → Run workflow 手动执行。任务分别生成 Windows 安装包与便携 ZIP、Android APK，在运行页 Artifacts 保留 14 天。
+GitHub Actions：推送到 master、experiment/rust-office 分支或推送 v 开头的标签时自动构建两端。只改 Markdown 或 docs 的分支推送跳过构建；连续推送同一分支会取消过时构建。Actions → Build → Run workflow 可以选择 all、windows 或 android。产物在 Artifacts 保留 14 天。
+
+Tauri 用 tauri.conf.json 加载公共配置，按目标合并 tauri.windows.conf.json 或 tauri.android.conf.json。Android 的最低 API 为 26。两端分别生成前端资源，避免本地交替编译时覆盖。上传前用 `node scripts/verify.mjs windows` 或 `node scripts/verify.mjs android` 检查相应前端和安装包。仅上传校验过的文件，运行摘要列出体积，超过预设值会警告。
+
+构建参考：[Tauri 官方矩阵](https://github.com/tauri-apps/tauri-action/blob/dev/.github/workflows/test-action.yml)、[HuLa 手动选择平台](https://github.com/HuLaSpark/HuLa/blob/master/.github/workflows/debug-build.yml)、[Spacedrive 并发控制](https://github.com/spacedriveapp/spacedrive/blob/main/.github/workflows/ci.yml)。
 
 Windows 任务同时检查题库识别和 SQLite 练习逻辑。发布构建启用完整链接时优化，以较长编译时间换取更小的程序。Actions 缓存 npm、Rust 和 Android Gradle 依赖。安卓打包遇到 HTTP 429 时最多再试两次，分别等待 30、60 秒；其他错误直接停止。
 

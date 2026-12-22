@@ -1,5 +1,5 @@
 fn main() {
-    // Android API 23+ supports packed relocations; this app targets API 24+.
+    // Android API 23+ supports packed relocations; our minimum is API 26.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         println!("cargo:rustc-link-arg-cdylib=-Wl,--pack-dyn-relocs=android");
     }

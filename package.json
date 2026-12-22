@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:android": "vite --mode android",
     "test": "node --test tests/*.test.mjs",
     "build": "vue-tsc --noEmit && vite build",
     "tauri": "tauri",
     "desktop": "tauri dev",
-    "win": "tauri build --bundles nsis && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/portable.ps1",
+    "win": "tauri build && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/portable.ps1",
     "mac": "tauri build --bundles dmg",
     "apk": "node scripts/android.mjs"
   },
