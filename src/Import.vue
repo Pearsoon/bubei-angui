@@ -201,7 +201,7 @@ async function save() {
   busy.value=true
   failure.value=''
   try {
-    await invoke('import_bank',{title:title.value.trim(),rows:review.value.rows})
+    await invoke('import_bank',{title:title.value.trim(),rows:review.rows})
     edited.value=false
   } catch {
     failure.value='保存失败，请检查题库名称或磁盘空间。'
@@ -319,7 +319,7 @@ async function save() {
   <dialog ref="dialog" class="edit-question" aria-labelledby="edit-title" @close="edit=undefined">
     <form v-if="edit" @submit.prevent="apply">
       <h2 id="edit-title">修改题目</h2>
-      <section>
+      <section class="dialog-scroll">
         <small>{{edit.source}}</small>
         <label>题型<select v-model="edit.kind">
           <option value="">自动判断</option><option>单选题</option><option>多选题</option><option>判断题</option>

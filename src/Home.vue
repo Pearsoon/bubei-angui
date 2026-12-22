@@ -113,7 +113,7 @@ onUnmounted(() => {
         <span><ShieldCheck />本地离线</span>
       </header>
       <section v-if="stats" class="hero">
-        <RouterLink class="bankname" to="/banks"><span>{{ stats.title }}</span><ChevronDown /></RouterLink>
+        <RouterLink class="bankname" to="/banks" :title="stats.title"><span>{{ stats.title }}</span><ChevronDown /></RouterLink>
         <div class="dial-space"><div class="dial">
           <img src="/peek.svg" alt="" draggable="false">
           <svg viewBox="0 0 202 202" aria-hidden="true">
@@ -196,7 +196,7 @@ onUnmounted(() => {
         <div><h1>不背安规</h1><p><ShieldCheck/>本地离线 · v{{version}}</p></div>
       </div>
       <section v-if="stats">
-        <h2>学习记录<RouterLink to="/banks" class="record-title">{{stats.title}}<ChevronRight /></RouterLink></h2>
+        <h2>学习记录<RouterLink to="/banks" class="record-title" :title="stats.title"><span>{{stats.title}}</span><ChevronRight /></RouterLink></h2>
         <div class="sheet">
           <RouterLink class="row" :to="'/practice/'+stats.id+'/wrong'"><CircleX class="wrong"/>错题本<small>{{stats.wrong}} 题</small><ChevronRight /></RouterLink>
           <RouterLink class="row" :to="'/practice/'+stats.id+'/favorites'"><Bookmark class="favorites"/>收藏夹<small>{{stats.favorites}} 题</small><ChevronRight /></RouterLink>

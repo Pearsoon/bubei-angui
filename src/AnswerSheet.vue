@@ -120,7 +120,7 @@ onUnmounted(() => window.removeEventListener('resize', resize))
         {{ item.name }} <b>{{ item.count }}</b>
       </button>
     </section>
-    <section ref="viewport" class="scroll" tabindex="0" aria-label="按题号选题" @scroll="scroll"
+    <section ref="viewport" class="scroll dialog-scroll" tabindex="0" aria-label="按题号选题" @scroll="scroll"
       :style="{ height: Math.min(fullHeight, maxHeightRem) + 'rem', '--heading': headingRem + 'rem', '--group-gap': gapRem + 'rem' }">
       <section v-for="group in visible" :key="group.name" class="group" :aria-label="group.name">
         <h3 v-if="grouped" :class="{ pinned: group.height + headingRem > viewportRem }">{{ group.name }}<small>{{ group.matches.length }} 题</small></h3>
@@ -165,20 +165,10 @@ progress { flex:none }
 }
 [data-status="答对"] { --ink:#087854; --tint:#e6f8f1 }
 [data-status="答错"] { --ink:#c54134; --tint:#ffedea }
-.scroll {
-  margin:0; min-height:3.5rem; overflow:auto; overscroll-behavior:contain;
-  overflow-anchor:none; scrollbar-width:thin; scrollbar-color:#d5dbeb transparent;
-  scrollbar-gutter:stable both-edges;
-}
+.scroll { margin-block:0; min-height:3.5rem; overflow-anchor:none }
 .scroll p { display:flex; justify-content:center; align-items:center; gap:.75rem; height:100% }
 .scroll p button { color:var(--blue) }
-.group { margin:0 auto }
-/* Keep the scrollbar in the dialog padding, outside the progress bar's width. */
-@supports (width: 1cqi) {
-  .answer-sheet { container-type:inline-size }
-  .scroll { margin-inline:-.875rem }
-  .group { max-width:100cqi }
-}
+.group { margin-block:0 }
 .group + .group { margin-top:var(--group-gap) }
 .group h3 {
   display:flex; align-items:center; gap:.65rem;
