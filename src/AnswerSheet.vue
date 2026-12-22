@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ChevronDown } from '@lucide/vue'
 import AppDialog from './AppDialog.vue'
 import { scale, type Card, type SheetItem } from './study'
 
@@ -41,7 +40,7 @@ const rowRem = 3.5
 const headingRem = 2.5
 const gapRem = .75
 const gridHeight = (count:number) => Math.ceil(count / columns) * rowRem
-const maxHeightRem = 26
+const maxHeightRem = headingRem + 7 * rowRem
 // Keep the dialog stable as the filters change, even with a short list.
 const fullHeight = computed(() => sections.value.length > 1 ? sections.value.reduce((sum, group) =>
   sum + gapRem + headingRem + gridHeight(group.items.length), -gapRem) : gridHeight(items.value.length))
@@ -101,22 +100,21 @@ onUnmounted(() => window.removeEventListener('resize', resize))
 </script>
 
 <template>
-  <AppDialog class="answer-sheet" heading="答题卡" @close="$emit('close')">
-    <template #summary>
-      <p class="summary">
-        <span :aria-label="'已答 ' + stats.answered + '，共 ' + stats.total + ' 题'"><span :class="{ compact: stats.total >= 1000 }">已答 </span>{{ stats.answered }}/{{ stats.total }}</span>
-        <span>正确率 <b>{{ stats.answered ? Math.round(stats.correct * 100 / stats.answered) + '%' : '—' }}</b></span>
-      </p>
+  <AppDialog class="answer-sheet" heading="答题卡" dismiss-on-backdrop @close="$emit('close')">
+    <template #actions>
+      <section v-if="sections.length > 1" class="kinds" aria-label="筛选题型">
+        <button aria-label="全部题型" :aria-pressed="!kind" @click="kind = ''">全部</button>
+        <button v-for="section in sections" :key="section.name" :aria-label="section.name"
+          :aria-pressed="kind === section.name" @click="kind = section.name">{{ section.name.slice(0, 2) }}</button>
+      </section>
+      <small v-else>{{ sections[0]?.name }}</small>
     </template>
+    <p class="summary">
+      <span>已答 <b>{{ stats.answered }}</b> / {{ stats.total }}</span>
+      <span>正确率 <b>{{ stats.answered ? Math.round(stats.correct * 100 / stats.answered) + '%' : '—' }}</b></span>
+    </p>
+    <progress :value="stats.answered" :max="stats.total || 1" aria-label="已答题数"/>
     <section class="filters" aria-label="筛选题目">
-      <label v-if="sections.length > 1" class="kind">
-        <select v-model="kind" aria-label="筛选题型">
-          <option value="">全部题型</option>
-          <option v-for="section in sections" :key="section.name">{{ section.name }}</option>
-        </select>
-        <ChevronDown/>
-      </label>
-      <strong v-else>{{ sections[0]?.name }}</strong>
       <button v-for="item in filters" :key="item.name" :aria-pressed="active === item.name"
         :data-status="item.name" @click="active = active === item.name ? '全部' : item.name">
         {{ item.name }} <b>{{ item.count }}</b>
@@ -147,19 +145,15 @@ onUnmounted(() => window.removeEventListener('resize', resize))
 </template>
 
 <style scoped>
-.summary {
-  display:flex; gap:.8rem; color:var(--muted); font:400 .8rem/1.5 Arial,sans-serif; white-space:nowrap;
-}
-.summary b { color:var(--blue) }
+.kinds { display:flex; margin:0 -.45rem 0 0; font-size:.875rem; font-weight:400 }
+.kinds button { width:3.15rem; height:2.75rem; color:var(--muted) }
+.kinds button[aria-pressed=true] { color:var(--blue); font-weight:700 }
+.summary { flex:none; display:flex; justify-content:space-between; margin:.15rem 0 .45rem; font-size:.875rem }
+.summary b { color:var(--blue); font-size:1.05rem; margin-left:.15rem }
+progress { flex:none }
 .filters {
   flex:none; display:flex; justify-content:space-between; align-items:center;
-  font-size:.85rem; border-bottom:1px solid var(--line); margin:0 0 .5rem;
-}
-.kind { position:relative; display:flex; align-items:center }
-.kind svg { position:absolute; right:0; width:1rem; pointer-events:none }
-select {
-  font:inherit; font-weight:600; color:inherit; padding:0 1.15rem 0 0;
-  border:0; background:transparent; appearance:none; cursor:pointer; height:2.75rem;
+  font-size:.875rem; margin:.3rem 0 .25rem;
 }
 .filters button { position:relative; min-width:2.75rem; min-height:2.75rem; color:var(--muted); white-space:nowrap }
 .filters b { color:var(--ink,inherit); font-weight:600 }
@@ -178,11 +172,12 @@ select {
 .group { margin:0 }
 .group + .group { margin-top:var(--group-gap) }
 .group h3 {
-  display:flex; align-items:center; gap:.5rem;
+  display:flex; align-items:center; gap:.65rem;
   height:var(--heading); margin:0; background:white; font-size:.9rem; font-weight:600;
 }
 .group .pinned { position:sticky; top:0; z-index:1 }
-.group small { font-size:.78rem }
+.group h3::after { content:""; flex:1; height:1px; background:var(--line) }
+.group small { order:1; font-size:.8rem }
 .grid { display:grid; column-gap:.65rem; margin:0; place-items:center; align-content:start }
 .grid button {
   width:min(2.75rem,100%); height:2.75rem; border-radius:50%;
@@ -193,8 +188,7 @@ select {
 .grid button[aria-current][data-status="未答"] { color:white; background:var(--blue) }
 .grid button:focus-visible { outline-offset:-2px }
 @media (max-width:380px) {
-  .summary { gap:.45rem; font-size:.75rem }
-  .compact { display:none }
+  .kinds button { width:2.75rem }
   .grid { column-gap:.5rem }
   .filters { font-size:.8rem }
 }

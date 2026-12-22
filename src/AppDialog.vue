@@ -2,19 +2,33 @@
 import { onMounted, ref, useId } from 'vue'
 import { X } from '@lucide/vue'
 
-defineProps<{ heading: string }>()
+const props = defineProps<{ heading: string, dismissOnBackdrop?: boolean }>()
 defineEmits<{ close: [] }>()
 const titleId = useId()
 const dialog = ref<HTMLDialogElement>()
+let startedOutside = false
+function outside(event: MouseEvent) {
+  const el = dialog.value
+  if (!props.dismissOnBackdrop || !el || event.target !== el) return false
+  // The backdrop and the dialog's inner padding share the same event target.
+  const { left, right, top, bottom } = el.getBoundingClientRect()
+  return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
+}
+function dismiss(event: MouseEvent) {
+  if (startedOutside && outside(event)) dialog.value?.close()
+  startedOutside = false
+}
 onMounted(() => dialog.value?.showModal())
 </script>
 
 <template>
-  <dialog ref="dialog" class="panel" :aria-labelledby="titleId" @close="$emit('close')">
+  <dialog ref="dialog" class="panel" :aria-labelledby="titleId" @close="$emit('close')"
+    @pointerdown="startedOutside = outside($event)" @pointercancel="startedOutside = false" @click.self="dismiss">
     <header>
       <h2 :id="titleId">{{ heading }}</h2>
-      <slot name="summary"/>
-      <button :aria-label="'关闭' + heading" @click="dialog?.close()"><X/></button>
+      <slot name="actions">
+        <button :aria-label="'关闭' + heading" @click="dialog?.close()"><X/></button>
+      </slot>
     </header>
     <slot/>
   </dialog>
