@@ -13,6 +13,7 @@ onMounted(() => dialog.value?.showModal())
   <dialog ref="dialog" class="panel" :aria-labelledby="titleId" @close="$emit('close')">
     <header>
       <h2 :id="titleId">{{ heading }}</h2>
+      <slot name="summary"/>
       <button :aria-label="'关闭' + heading" @click="dialog?.close()"><X/></button>
     </header>
     <slot/>
