@@ -1,12 +1,13 @@
 import { invoke } from '@tauri-apps/api/core'
 import { ref, watch } from 'vue'
+import type { Kind } from './question'
 
 export const modes = {
   ordered: '顺序练习', random: '随机练习', wrong: '错题重练', favorites: '我的收藏',
 }
 export type Mode = keyof typeof modes
 export interface SheetItem {
-  kind: string
+  kind: Kind
   correct: boolean | null
 }
 export interface Card {
@@ -16,7 +17,7 @@ export interface Card {
   pending: number | null
   position: number
   total: number
-  kind: string
+  kind: Kind
   stem: string
   choices: string
   favorite: boolean

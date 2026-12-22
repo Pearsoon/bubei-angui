@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
@@ -22,6 +22,7 @@ const settings = ref(false)
 const delayText = computed(() => autoNextDelay.value === 0 ? '立即' : autoNextDelay.value.toFixed(1) + ' 秒')
 const loadError = ref('')
 let dayRefresh: Promise<void> | undefined
+onBeforeRouteLeave(to => !working.value || to.name === 'home' || to.name === 'me' || to.name === 'banks')
 async function confirmRemoval(bank:Summary) {
   removing.value=bank
   await nextTick()
@@ -48,7 +49,8 @@ async function remove() {
     await dayRefresh
     await invoke('remove_bank',{bank:id,title})
     dialog.value?.close()
-    await load()
+    // The remaining list already has the same selected-first order as SQLite.
+    banks.value = banks.value.filter(bank => bank.id !== id)
   } catch { dialog.value?.close(); error.value = '删除失败，请重试' }
   finally { working.value = false; refreshDay() }
 }
@@ -107,7 +109,7 @@ onUnmounted(() => {
 
 <template>
   <template v-if="!loading && !loadError">
-    <main v-show="route.name === 'home'" class="home">
+    <main v-show="route.name === 'home'" class="home" :inert="working">
       <header class="brand">
         <img src="/mark.svg" alt="">不背安规
         <span><ShieldCheck />本地离线</span>
@@ -167,13 +169,14 @@ onUnmounted(() => {
             @click="confirmRemoval(b)"><Trash2/></button>
         </article>
       </template>
-      <dialog v-if="removing" ref="dialog" aria-labelledby="delete-title" @close="removing=undefined">
+      <dialog v-if="removing" ref="dialog" aria-labelledby="delete-title" @close="removing=undefined"
+        @cancel="working && $event.preventDefault()">
         <h2 id="delete-title">删除「{{removing.title}}」？</h2>
         <p>这套题库的 {{removing.total}} 道题、错题、收藏和答题记录将一起删除，无法恢复。</p>
-        <div><button @click="dialog?.close()">取消</button><button :disabled="working" class="problem" @click="remove">确认删除</button></div>
+        <div><button :disabled="working" @click="dialog?.close()">取消</button><button :disabled="working" class="problem" @click="remove">确认删除</button></div>
       </dialog>
     </main>
-    <main v-show="route.name === 'me'" class="me">
+    <main v-show="route.name === 'me'" class="me" :inert="working">
       <header>我的
         <button class="settings-button" aria-label="设置" aria-haspopup="dialog" @click="settings = true"><Settings/></button>
       </header>

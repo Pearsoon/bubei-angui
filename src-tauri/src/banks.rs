@@ -28,7 +28,7 @@ pub fn overview(db: &Connection) -> Result<Vec<Summary>> {
                 sum(EXISTS(SELECT 1 FROM attempts WHERE question=q.id)),
                 sum(q.wrong),sum(q.favorite),
                 coalesce(sum(h.today),0),coalesce(sum(h.right_today),0),
-                EXISTS(SELECT 1 FROM rounds WHERE bank=b.id AND mode='ordered')
+                EXISTS(SELECT 1 FROM round_progress WHERE bank=b.id AND mode='ordered')
          FROM banks b JOIN questions q ON q.bank=b.id
          LEFT JOIN daily h ON h.question=q.id GROUP BY b.id
          ORDER BY b.id=(SELECT bank FROM selected) DESC,b.id DESC"

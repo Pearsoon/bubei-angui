@@ -12,7 +12,10 @@ export function sheets(bytes:Uint8Array):Table[] {
     budget-=(range.e.r+1)*(range.e.c+1)
     if (budget<0 || range.e.c>=256) throw Error('表格范围过大，请去掉空白行列或拆分工作表')
     const values=utils.sheet_to_json<string[]>(ws,{header:1,raw:false,range:0,defval:'',blankrows:true})
-    result.push({name,rows:values.map(row=>Array.from(row,v=>String(v??'').trim()))})
+    for (const row of values) {
+      for (let col=0; col<row.length; col++) row[col]=String(row[col]??'').trim()
+    }
+    result.push({name,rows:values})
   }
   return result
 }

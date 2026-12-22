@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppDialog from './AppDialog.vue'
+import { questionKinds, type Kind } from './question'
 import { scale, type Card, type SheetItem } from './study'
 
 const props = defineProps<{ card: Card, states: SheetItem[] }>()
 defineEmits<{ jump: [position: number], close: [] }>()
-const kinds = ['单选题', '多选题', '判断题']
-const kind = ref('')
+const kind = ref<Kind | ''>('')
 const active = ref('全部')
 const items = computed(() => props.states.map(({ kind, correct }, i) => ({
   number: i + 1, kind,
   status: correct === null ? '未答' : correct ? '答对' : '答错',
 })))
 const sections = computed(() => {
-  const groups = new Map(kinds.map(name => [name, [] as typeof items.value]))
+  const groups = new Map(questionKinds.map(name => [name, [] as typeof items.value]))
   for (const item of items.value) groups.get(item.kind)?.push(item)
   return Array.from(groups, ([name, items]) => ({ name, items })).filter(group => group.items.length)
 })
@@ -70,7 +70,7 @@ const scrollRem = ref(0)
 const viewportRem = ref(maxHeightRem)
 const visible = computed(() => layout.value.groups.map(group => {
   const first = Math.max(0, Math.floor((scrollRem.value - group.top) / rowRem) - 3)
-  const last = Math.ceil((scrollRem.value + maxHeightRem - group.top) / rowRem) + 3
+  const last = Math.ceil((scrollRem.value + viewportRem.value - group.top) / rowRem) + 3
   const buttons = last > first ? group.matches.slice(first * columns, last * columns) : []
   return { ...group, buttons, offset: buttons.length ? first * rowRem : 0 }
 }))

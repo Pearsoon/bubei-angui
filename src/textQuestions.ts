@@ -1,4 +1,5 @@
-import { check, labels, markers, norm, type Draft, type Entry } from './recognition'
+import { labels, maxQuestions } from './question'
+import { check, markers, norm, type Draft, type Entry } from './recognition'
 
 const number = /^(?:第\s*(\d{1,5})\s*题[.．、:：]?|[（(](\d{1,5})[）)]|(\d{1,5})\s*(?:[、:：)）]|[.．](?!\d)))\s*/
 const typePrefix = /^[【\[(（]?(单项选择题?|多项选择题?|单选题?|多选题?|判断题?|是非题)[】\])）:：]\s*/
@@ -112,7 +113,12 @@ export function textEntries(content:string, origin=''): Entry[] {
   let answered=false, hasInline=false, hasNote=false, awaitingValue=false
   function startsQuestion(line:string,next?:string) {
     if (typePrefix.test(line)) return !id || answered || hasInline
-    if (id || awaitingValue || answerLabel.exec(line)?.index===0 || noteLabel.exec(line)?.index===0) return false
+    if (awaitingValue || answerLabel.exec(line)?.index===0 || noteLabel.exec(line)?.index===0) return false
+    if (id) {
+      if (!answered || !blank || !/[？?]/.test(line)) return false
+      const first = markers(line)[0]
+      return first ? first.start > 0 && first.letter === 'A' : !!next && markers(next)[0]?.letter === 'A'
+    }
     if (answered) {
       if (blank || !hasNote || /[？?]/.test(line)) return true
       const first=markers(line)[0]
@@ -133,7 +139,7 @@ export function textEntries(content:string, origin=''): Entry[] {
     const d=parseBlock(block.join('\n'),origin+'第 '+start+' 行',kind,ambiguous ? '' : keys.get(id))
     if (ambiguous) d.problem='题号重复，无法唯一匹配文末答案'
     entries.push(check(d))
-    if (entries.length>10000) throw Error('超过 10,000 题，请拆分后导入')
+    if (entries.length>maxQuestions) throw Error('超过 10,000 题，请拆分后导入')
     block=[]; answered=hasInline=hasNote=awaitingValue=false; id=''
   }
   for (const [i,line] of lines.entries()) {
@@ -158,6 +164,7 @@ export function textEntries(content:string, origin=''): Entry[] {
   }
   flush()
   for (const [n,k] of keys) if (!occurrences.has(n)) {
+    if (entries.length>=maxQuestions) throw Error('超过 10,000 题，请拆分后导入')
     entries.push(check({...parseBlock('','文末第 '+n+' 题','',k),problem:'文末答案缺少匹配的题号'}))
   }
   return entries

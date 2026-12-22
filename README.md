@@ -70,5 +70,6 @@ APK 使用测试签名。本地复用 .tools/android/debug.keystore，云端默�
 - `src/Import.vue`、`src/importer.ts`：文件解析与预览。CSV 与粘贴表格共用 `src/delimited.ts`，以文本保留前导零及多行字段。识别逻辑位于 src/office.ts、src/tables.ts、src/textQuestions.ts 和 src/recognition.ts。
 - `src-tauri/src/banks.rs`：题库管理和统计。
 - `src-tauri/src/lib.rs`：本地目录、桌面缩放、Tauri 命令。
-- `src-tauri/src/study.rs`：判分、练习轮次、进度、统计与测试。
-- `src-tauri/src/init.sql`：首次启动的基础表结构；`src-tauri/src/v2.sql` 为多题库迁移。已有数据库通过 user_version 判断版本，后续改表时需追加迁移，不能仅修改初始化脚本。
+- `src/question.ts`：导入预览、练习和答题卡共用的题型、选项与答案表示。
+- `src-tauri/src/study.rs`：判分、练习轮次和统计。回归测试位于 `src-tauri/src/study/tests.rs`。
+- `src-tauri/src/init.sql`：基础表结构；`v2.sql` 支持多题库；`v3.sql` 按题库、模式从已有练习重建进度，之后与每次答题在同一事务中更新。数据库升级后不能直接用旧程序打开。后续改表需按 `user_version` 追加迁移。

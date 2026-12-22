@@ -160,3 +160,20 @@ test('分隔文本保留空列、字面值、转义引号和多行字段，拒�
   await assert.rejects(source(header+'\n"甲"乙;丙'),/引号/)
   await assert.rejects(source(','.repeat(256)),/范围过大/)
 })
+
+test('字母缩写与选项编号有歧义时不猜答案，明确题型优先', () => {
+  const question = '交流缩写？ A.AC B.DC C.EF\n答案：AC'
+  const [unknown, single, multi] = textEntries('1. '+question+'\n2. 【单选题】'+question+'\n3. 【多选题】'+question)
+  assert.match(unknown.issue, /核对/)
+  assert.equal(single.question.answer, 0)
+  assert.equal(multi.question.answer, 5)
+  const table = {name:'题库', rows:[['单选题','【多选题】示例','A.甲 B.乙','AB']]}
+  assert.match(tableEntries(table, -1, ['题型','题干','选项','答案'])[0].issue, /题型列/)
+})
+
+test('编号题后跟无编号题，选项分隔符后可有空格且不吞正文标点', () => {
+  const entries = textEntries('1. 甲？ A.甲， B.乙， C.丙\n答案：乙\n\n乙？ A.甲；， B.乙\n答案：A')
+  assert.deepEqual(entries.map(e => e.question?.answer), [1, 0])
+  assert.deepEqual(entries[0].question.choices, ['甲','乙','丙'])
+  assert.deepEqual(entries[1].question.choices, ['甲；','乙'])
+})

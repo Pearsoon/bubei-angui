@@ -2,88 +2,101 @@ mod banks;
 mod study;
 
 use rusqlite::Connection;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 
-struct Database(Mutex<Connection>);
+struct Database(Arc<Mutex<Connection>>);
+
 impl Database {
-    fn run<T>(&self, op: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T, String> {
-        let mut db = self.0.lock().map_err(|_| "请重新打开应用")?;
-        op(&mut db).map_err(|e| {
-            eprintln!("Database: {e}");
-            "无法更新学习记录，请重试".into()
+    async fn run<T: Send + 'static>(
+        &self,
+        op: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
+    ) -> Result<T, String> {
+        let connection = Arc::clone(&self.0);
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut db = connection.lock().map_err(|_| "请重新打开应用")?;
+            op(&mut db).map_err(|err| {
+                eprintln!("Database: {err}");
+                String::from("无法更新学习记录，请重试")
+            })
         })
+        .await
+        .map_err(|_| "数据库任务未完成，请重试")?
     }
 }
 
 #[tauri::command]
-fn overview(db: State<Database>) -> Result<Vec<banks::Summary>, String> {
-    db.run(|conn| banks::overview(conn))
+async fn overview(db: State<'_, Database>) -> Result<Vec<banks::Summary>, String> {
+    db.run(move |conn| banks::overview(conn)).await
 }
 
 #[tauri::command]
-fn save_template(app:tauri::AppHandle) -> Result<String,String> {
-    use std::io::{ErrorKind,Write};
-    let dir=app.path().download_dir().map_err(|_|"无法定位下载目录")?;
+fn save_template(app: tauri::AppHandle) -> Result<String, String> {
+    use std::io::{ErrorKind, Write};
+    let dir = app.path().download_dir().map_err(|_| "无法定位下载目录")?;
     for i in 0..1000 {
-        let suffix=if i==0 { String::new() } else {format!(" ({i})")};
-        let path=dir.join(format!("不背安规-题库模板{suffix}.xlsx"));
+        let suffix = if i == 0 { String::new() } else { format!(" ({i})") };
+        let path = dir.join(format!("不背安规-题库模板{suffix}.xlsx"));
         match std::fs::File::create_new(&path) {
-            Ok(mut file)=>{
-                file.write_all(include_bytes!("../template.xlsx")).map_err(|_|"模板写入失败")?;
-                return Ok(path.display().to_string())
-            },
-            Err(e) if e.kind()==ErrorKind::AlreadyExists=>continue,
-            Err(_)=>break
+            Ok(mut file) => {
+                if file.write_all(include_bytes!("../template.xlsx")).is_err() {
+                    drop(file);
+                    let _ = std::fs::remove_file(&path);
+                    return Err("模板写入失败".into());
+                }
+                return Ok(path.display().to_string());
+            }
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+            Err(_) => break,
         }
     }
     Err("无法保存到下载目录，请检查写入权限".into())
 }
 
 #[tauri::command]
-fn import_bank(
-    db: State<Database>,
+async fn import_bank(
+    db: State<'_, Database>,
     title: String,
     rows: Vec<banks::Question>,
 ) -> Result<(), String> {
-    db.run(|conn| banks::import(conn, &title, &rows))
+    db.run(move |conn| banks::import(conn, &title, &rows)).await
 }
 
 #[tauri::command]
-fn bank_titles(db: State<Database>) -> Result<Vec<String>, String> {
-    db.run(|conn| banks::titles(conn))
+async fn bank_titles(db: State<'_, Database>) -> Result<Vec<String>, String> {
+    db.run(move |conn| banks::titles(conn)).await
 }
 
 #[tauri::command]
-fn select_bank(db: State<Database>, bank: i64) -> Result<(), String> {
-    db.run(|conn| banks::select(conn, bank))
+async fn select_bank(db: State<'_, Database>, bank: i64) -> Result<(), String> {
+    db.run(move |conn| banks::select(conn, bank)).await
 }
 
 #[tauri::command]
-fn remove_bank(db: State<Database>, bank: i64, title: String) -> Result<(), String> {
-    db.run(|conn| banks::remove(conn, bank, &title))
+async fn remove_bank(db: State<'_, Database>, bank: i64, title: String) -> Result<(), String> {
+    db.run(move |conn| banks::remove(conn, bank, &title)).await
 }
 
 #[tauri::command]
-fn set_favorite(
-    db: State<Database>, bank: i64, mode: String, id: i64, favorite: bool,
+async fn set_favorite(
+    db: State<'_, Database>, bank: i64, mode: String, id: i64, favorite: bool,
 ) -> Result<(), String> {
-    db.run(|conn| study::set_favorite(conn, bank, &mode, id, favorite))
+    db.run(move |conn| study::set_favorite(conn, bank, &mode, id, favorite)).await
 }
 
 #[tauri::command]
-fn answer_sheet(db: State<Database>, bank: i64, mode: String) -> Result<Vec<study::SheetItem>, String> {
-    db.run(|conn| study::answer_sheet(conn, bank, &mode))
+async fn answer_sheet(db: State<'_, Database>, bank: i64, mode: String) -> Result<Vec<study::SheetItem>, String> {
+    db.run(move |conn| study::answer_sheet(conn, bank, &mode)).await
 }
 
 #[tauri::command]
-fn practice(
+async fn practice(
     bank: i64,
-    db: State<Database>,
+    db: State<'_, Database>,
     mode: String,
     action: study::Action,
 ) -> Result<Option<study::Card>, String> {
-    db.run(|conn| study::act(conn, bank, &mode, action))
+    db.run(move |conn| study::act(conn, bank, &mode, action)).await
 }
 
 #[cfg(desktop)]
@@ -147,7 +160,7 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let mut db = Connection::open(dir.join("study.sqlite3"))?;
             study::migrate(&mut db)?;
-            app.manage(Database(Mutex::new(db)));
+            app.manage(Database(Arc::new(Mutex::new(db))));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

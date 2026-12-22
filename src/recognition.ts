@@ -1,4 +1,4 @@
-export type Kind = '单选题' | '多选题' | '判断题'
+import { labels, type Kind } from './question'
 export interface Question {
   kind: Kind
   stem: string
@@ -22,7 +22,6 @@ export interface Entry {
   warning?: string
 }
 
-export const labels = 'ABCDEFGH'
 export const norm = (s:string) => s.normalize('NFKC').trim().toUpperCase().replace(/\s/g,'')
 const answerToken = (s:string) => norm(s).replace(/[。.]$/,'').replace(/^[【(\[]|[】)\]]$/g,'')
 const yes = (s:string) => /^(对|正确|是|TRUE|T|√|✔|✓)$/.test(answerToken(s))
@@ -48,9 +47,13 @@ export function markers(text:string) {
       // Adjacent options, such as A.甲B.乙, have no whitespace to split on.
       if (delimited || !matches.length || norm(m[1]||m[2])!==labels[matches.length] || /[A-Za-z]/.test(prev)) continue
     }
-    if (at && !m[1] && /[,，;；|]/.test(prev)) {
-      m.index=at-1
-      m[0]=prev+m[0]
+    if (at && !m[1]) {
+      let boundary = at
+      while (boundary && /[ \t　]/.test(text[boundary - 1])) boundary--
+      if (boundary && /[,，;；|]/.test(text[boundary - 1])) {
+        m.index = boundary - 1
+        m[0] = text.slice(m.index, at) + m[0]
+      }
     }
     matches.push(m)
   }
@@ -61,7 +64,7 @@ export function markers(text:string) {
   }
   return matches.map((m,i)=>({
     letter:norm(m[1] || m[2]),
-    text:text.slice(m.index!+m[0].length,matches[i+1]?.index ?? text.length).trim().replace(/\|$/,'').trim(),
+    text:text.slice(m.index!+m[0].length,matches[i+1]?.index ?? text.length).trim().replace(/\|$/,'').trimEnd(),
     start:m.index!,
   }))
 }
@@ -76,7 +79,20 @@ function answerKey(d:Draft,kind:string,choices:string[]) {
     if (i<0) throw Error('判断答案与选项不符')
     return labels[i]
   }
-  if (/^[A-H](?:[,、;|+\/]?[A-H])*$/.test(raw)) return raw.replace(/[,、;|+\/]/g,'')
+  if (/^[A-H](?:[,、;|+\/]?[A-H])*$/.test(raw)) {
+    const letters = raw.replace(/[,、;|+\/]/g,'')
+    if (letters.length > 1 && kind !== '多选题') {
+      const literal = equivalent(original)
+      const matching = choices.filter(choice => equivalent(choice) === literal)
+      if (matching.length) {
+        const validMulti = !kind && new Set(letters).size === letters.length &&
+          [...letters].every(letter => labels.indexOf(letter) < choices.length)
+        if (matching.length > 1 || validMulti) throw Error('答案可能是选项文字或多个字母，请核对')
+        return labels[choices.indexOf(matching[0])]
+      }
+    }
+    return letters
+  }
   const parts = markers(original)
   if (parts.length && parts[0].start===0) {
     for (const {letter,text} of parts) {
@@ -115,8 +131,4 @@ export function check(d:Draft): Entry {
       warning:new Set(choices.map(equivalent)).size<choices.length ? '选项文字重复，按原答案字母保留' : undefined,
     }
   } catch(e) { return {draft:d,issue:(e as Error).message} }
-}
-
-export function displayAnswer(q:Question) {
-  return q.kind==='多选题' ? [...labels].filter((_,i)=>q.answer & (1<<i)).join('') : labels[q.answer]
 }

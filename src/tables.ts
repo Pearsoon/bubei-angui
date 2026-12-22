@@ -1,4 +1,5 @@
-import { check, labels, norm, type Entry } from './recognition'
+import { labels, maxQuestions } from './question'
+import { check, kindOf, norm, type Entry } from './recognition'
 import { parseBlock, splitChoices } from './textQuestions'
 
 export interface Table { name:string; rows:string[][] }
@@ -90,16 +91,18 @@ export function columnProblem(columns:string[]) {
   return ''
 }
 
-export function tableEntries(table:Table, first:number, columns:string[]): Entry[] {
+export function tableEntries(table:Table, headerIndex:number, columns:string[]): Entry[] {
   const out:Entry[]=[]
   const error=columnProblem(columns)
   if (error) throw Error(error)
-  const optionColumns=[...labels].filter(c=>columns.includes(c)).map(c=>({
-    index:columns.indexOf(c), letter:c,
+  const indices = new Map<string, number>()
+  columns.forEach((field, index) => { if (field) indices.set(field, index) })
+  const optionColumns = [...labels].filter(letter => indices.has(letter)).map(letter => ({
+    index:indices.get(letter)!, letter,
   }))
-  for (let i=first+1;i<table.rows.length;i++) {
+  for (let i=headerIndex+1;i<table.rows.length;i++) {
     const row=table.rows[i]
-    const cell=(key:string)=>row[columns.indexOf(key)] || ''
+    const cell=(key:string)=>row[indices.get(key) ?? -1] || ''
     if (!row.some((text,j)=>text && columns[j])) continue
     if (column(cell('题干'))==='题干' && column(cell('答案'))==='答案') continue
     const source=table.name+' · 第 '+(i+1)+' 行'
@@ -126,8 +129,9 @@ export function tableEntries(table:Table, first:number, columns:string[]): Entry
       })
     }
     const d=parseBlock(stem,source,kind,answer,choices.some(Boolean) ? choices : undefined)
+    if (kind !== d.kind && kindOf(kind) && kindOf(kind)!==kindOf(d.kind)) problem='题型列与题干标注不一致，请核对'
     out.push(check({...d,explanation:explanation || d.explanation,problem:problem || d.problem}))
-    if (out.length>10000) throw Error('超过 10,000 题，请拆分后导入')
+    if (out.length>maxQuestions) throw Error('超过 10,000 题，请拆分后导入')
   }
   if (!out.length) throw Error('没有找到题目，请检查起始行和所选列')
   return out
