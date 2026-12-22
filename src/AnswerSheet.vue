@@ -148,13 +148,15 @@ onUnmounted(() => window.removeEventListener('resize', resize))
 .kinds { display:flex; margin:0 -.45rem 0 0; font-size:.875rem; font-weight:400 }
 .kinds button { width:3.15rem; height:2.75rem; color:var(--muted) }
 .kinds button[aria-pressed=true] { color:var(--blue); font-weight:700 }
-.summary { flex:none; display:flex; justify-content:space-between; margin:.15rem 0 .45rem; font-size:.875rem }
+.summary { flex:none; display:flex; justify-content:space-between; margin:.15rem 0 .6rem; font-size:.875rem }
 .summary b { color:var(--blue); font-size:1.05rem; margin-left:.15rem }
 progress { flex:none }
 .filters {
-  flex:none; display:flex; justify-content:space-between; align-items:center;
-  font-size:.875rem; margin:.3rem 0 .25rem;
+  flex:none; display:grid; grid-template-columns:repeat(3,1fr); justify-items:center;
+  font-size:.875rem; margin:.1rem 0 .25rem;
 }
+.filters button:first-child { justify-self:start }
+.filters button:last-child { justify-self:end }
 .filters button { position:relative; min-width:2.75rem; min-height:2.75rem; color:var(--muted); white-space:nowrap }
 .filters b { color:var(--ink,inherit); font-weight:600 }
 .filters button[aria-pressed=true] { color:var(--ink,var(--blue)); font-weight:600 }
@@ -166,10 +168,17 @@ progress { flex:none }
 .scroll {
   margin:0; min-height:3.5rem; overflow:auto; overscroll-behavior:contain;
   overflow-anchor:none; scrollbar-width:thin; scrollbar-color:#d5dbeb transparent;
+  scrollbar-gutter:stable both-edges;
 }
 .scroll p { display:flex; justify-content:center; align-items:center; gap:.75rem; height:100% }
 .scroll p button { color:var(--blue) }
-.group { margin:0 }
+.group { margin:0 auto }
+/* Keep the scrollbar in the dialog padding, outside the progress bar's width. */
+@supports (width: 1cqi) {
+  .answer-sheet { container-type:inline-size }
+  .scroll { margin-inline:-.875rem }
+  .group { max-width:100cqi }
+}
 .group + .group { margin-top:var(--group-gap) }
 .group h3 {
   display:flex; align-items:center; gap:.65rem;

@@ -124,7 +124,7 @@ nav .router-link-exact-active svg { fill: #e4e9ff }
 .question-meta .textlink { margin-left:auto }
 .question-meta small { color: var(--blue); font-weight: 600; padding: .3rem .65rem; background: #edf1ff; border-radius: .3rem }
 .question h1 { font-size: 1.25rem; line-height: 1.68; margin: 1.5rem 0 1.35rem; overflow-wrap: anywhere }
-.question,.importer { scrollbar-gutter:stable }
+.question,.importer,.banks,.me { scrollbar-gutter:stable both-edges }
 .option {
   display:grid; grid-template-columns:1.9rem minmax(0,1fr) 1.25rem;
   align-items: center; text-align: left; gap: .85rem;

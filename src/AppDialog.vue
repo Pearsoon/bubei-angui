@@ -27,7 +27,7 @@ onMounted(() => dialog.value?.showModal())
     <header>
       <h2 :id="titleId">{{ heading }}</h2>
       <slot name="actions">
-        <button :aria-label="'关闭' + heading" @click="dialog?.close()"><X/></button>
+        <button v-if="!dismissOnBackdrop" :aria-label="'关闭' + heading" @click="dialog?.close()"><X/></button>
       </slot>
     </header>
     <slot/>
@@ -44,6 +44,7 @@ onMounted(() => dialog.value?.showModal())
 .panel::backdrop { background:#111c384d; backdrop-filter:blur(3px) }
 header { flex:none; height:2.75rem; justify-content:space-between; margin-bottom:.5rem }
 h2 { margin:0; font-size:1.2rem }
+h2:only-child { margin-inline:auto }
 button {
   width:2.75rem; height:2.75rem; margin-right:-.65rem; display:grid; place-items:center;
   color:var(--muted); border-radius:.4rem;

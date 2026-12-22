@@ -177,7 +177,7 @@ onUnmounted(() => {
       <header>我的
         <button class="settings-button" aria-label="设置" aria-haspopup="dialog" @click="settings = true"><Settings/></button>
       </header>
-      <AppDialog v-if="settings" class="settings" heading="练习设置" @close="settings = false">
+      <AppDialog v-if="settings" class="settings" heading="练习设置" dismiss-on-backdrop @close="settings = false">
         <button class="row" role="switch" :aria-checked="autoNext" @click="toggleAutoNext">
           答对后自动下一题<span aria-hidden="true"></span>
         </button>
