@@ -25,9 +25,6 @@ jobs:
             files: |
               release/*-setup.exe
               release/*.zip
-          - os: macos-latest
-            name: macos
-            files: src-tauri/target/release/bundle/dmg/*.dmg
           - os: ubuntu-latest
             name: android-arm64-test
             files: release/*.apk
@@ -50,8 +47,6 @@ jobs:
           workspaces: src-tauri
       - if: runner.os == 'Windows'
         run: npm run win
-      - if: runner.os == 'macOS'
-        run: npm run mac
       - name: Test local database and practice rounds
         if: runner.os == 'Windows'
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib --release --locked

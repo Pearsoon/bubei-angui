@@ -12,6 +12,7 @@ import { scale } from './study'
 import AppDialog from './AppDialog.vue'
 
 const router = useRouter()
+const desktop = !!import.meta.env.DESKTOP
 const title = ref('')
 const filename = ref('')
 const notice = ref('')
@@ -249,7 +250,7 @@ async function save() {
       <p>Word 和 TXT 支持题号、同行或分行选项、题后答案和解析，也能匹配文末的编号答案。</p>
       <div class="example">1. 下列哪些是偶数？<br>A. 2　 B. 3　 C. 4<br>答案：AC　解析：2 和 4 能被 2 整除。</div>
       <p>表格会自动识别题干、选项和答案。一次最多 10,000 题。</p>
-      <button v-if="scale" class="textlink" @click="saveTemplate"><Download/>保存 Excel 模板</button>
+      <button v-if="desktop && scale" class="textlink" @click="saveTemplate"><Download/>保存 Excel 模板</button>
       <p v-if="notice" role="status">{{notice}}</p>
       <p class="privacy"><ShieldCheck/>只在本机识别，不上传文件</p>
     </template>

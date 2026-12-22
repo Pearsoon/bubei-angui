@@ -5,7 +5,7 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
     db.pragma_update(None, "foreign_keys", true)?;
     let tx = db.transaction()?;
     let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?;
-    if !(0..=3).contains(&version) {
+    if !(0..=4).contains(&version) {
         return Err(InvalidQuery);
     }
     if version == 0 {
@@ -16,6 +16,9 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
     }
     if version < 3 {
         tx.execute_batch(include_str!("v3.sql"))?;
+    }
+    if version < 4 {
+        tx.execute_batch(include_str!("v4.sql"))?;
     }
     tx.commit()
 }
@@ -59,20 +62,15 @@ pub fn set_favorite(db: &Connection, bank: i64, mode: &str, id: i64, favorite: b
     Ok(())
 }
 
-#[derive(Serialize, Debug, PartialEq)]
-pub struct SheetItem {
-    kind: String,
-    correct: Option<bool>,
-}
-
-pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<SheetItem>> {
-    let mut stmt = db.prepare(
-        "SELECT q.kind,r.choice=q.answer FROM rounds r JOIN questions q ON r.question=q.id
+// One byte per position: questionKinds index << 2 | (0 pending, 1 right, 2 wrong).
+pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<u8>> {
+    let mut stmt = db.prepare_cached(
+        "SELECT CASE q.kind WHEN '单选题' THEN 0 WHEN '多选题' THEN 4 WHEN '判断题' THEN 8 END
+              + CASE WHEN r.choice IS NULL THEN 0 WHEN r.choice=q.answer THEN 1 ELSE 2 END
+         FROM rounds r JOIN questions q ON r.question=q.id
          WHERE r.bank=?1 AND r.mode=?2 ORDER BY r.position",
     )?;
-    let rows = stmt.query_map(params![bank, mode], |r| {
-        Ok(SheetItem { kind: r.get(0)?, correct: r.get(1)? })
-    })?;
+    let rows = stmt.query_map(params![bank, mode], |r| r.get(0))?;
     rows.collect()
 }
 

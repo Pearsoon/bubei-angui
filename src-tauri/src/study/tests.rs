@@ -126,15 +126,9 @@ fn jumps_preserve_gaps_and_only_submissions_count() -> Result<()> {
     let id = act(&mut db, 1, mode, Jump { id, position: 1 })?.unwrap().id;
     let first = act(&mut db, 1, mode, Answer { id, choice: 1 })?.unwrap();
     assert_eq!((first.answered, first.correct, first.pending), (2, None, Some(2)));
-    assert_eq!(answer_sheet(&db, 1, mode)?, vec![
-        SheetItem { kind: "单选题".into(), correct: Some(true) },
-        SheetItem { kind: "多选题".into(), correct: None },
-        SheetItem { kind: "判断题".into(), correct: Some(false) },
-    ]);
+    assert_eq!(answer_sheet(&db, 1, mode)?, [1, 4, 10]);
     act(&mut db, 1, "wrong", Open)?;
-    assert_eq!(answer_sheet(&db, 1, "wrong")?, vec![
-        SheetItem { kind: "判断题".into(), correct: None },
-    ]);
+    assert_eq!(answer_sheet(&db, 1, "wrong")?, [8]);
     let id = act(&mut db, 1, mode, Jump { id, position: 2 })?.unwrap().id;
     let last = act(&mut db, 1, mode, Answer { id, choice: 1 })?.unwrap();
     assert_eq!((last.answered, last.correct, last.pending), (3, Some(1), None));
@@ -218,7 +212,8 @@ fn answers_are_atomic_and_resume_survives_reopening() -> Result<()> {
         assert!(act(&mut db, 1, "wrong", Finish { id })?.is_none());
         assert!(act(&mut db, 1, "wrong", Open)?.is_none());
         assert_eq!(act(&mut db, 1, "favorites", Open)?.unwrap().id, id);
-        assert_eq!(overview(&db)?[0].correct, 1);
+        let s = &overview(&db)?[0];
+        assert_eq!((s.done, s.wrong, s.today, s.correct, s.favorites), (1, 0, 2, 1, 1));
     }
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(dir).unwrap();
@@ -230,9 +225,11 @@ fn upgrade_preserves_gaps_scores_and_mode_isolation() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     db.execute_batch(include_str!("../init.sql"))?;
     db.execute_batch(include_str!("../v2.sql"))?;
-    import(&mut db, "旧题库", &[sample(), sample(), sample()])?;
     db.execute_batch(
-        "INSERT INTO rounds(bank,mode,position,question,choice,active) VALUES
+        "INSERT INTO banks VALUES(1,'旧题库');
+         INSERT INTO questions(bank,stem,choices,answer,explanation)
+             SELECT 1,'测试','[1,2]',1,'' FROM (VALUES(1),(2),(3));
+         INSERT INTO rounds(bank,mode,position,question,choice,active) VALUES
          (1,'ordered',1,1,0,0), (1,'ordered',2,2,NULL,1), (1,'ordered',3,3,1,0),
          (1,'favorites',1,3,1,1);",
     )?;

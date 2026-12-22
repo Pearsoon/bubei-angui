@@ -6,7 +6,7 @@ import { ArrowRight, Bookmark, Check, ChevronLeft, LayoutGrid, X } from '@lucide
 import AnswerSheet from './AnswerSheet.vue'
 import StudyNumbers from './StudyNumbers.vue'
 import { answerLetters, includesChoice, labels } from './question'
-import { autoNext, autoNextDelay, error, modes, type Action, type Card, type Mode, type SheetItem } from './study'
+import { autoNext, autoNextDelay, error, modes, type Action, type Card, type Mode } from './study'
 
 const bank = Number(useRoute().params.bank)
 const mode = useRoute().params.mode as Mode
@@ -18,7 +18,7 @@ const choices = computed<string[]>(() => card.value ? JSON.parse(card.value.choi
 const multi = computed(()=>card.value?.kind === '多选题')
 const selected = ref(0)
 const drafts = new Map<number, number>()
-const sheet = shallowRef<SheetItem[]>()
+const sheet = shallowRef<Uint8Array>()
 const favoriteWrite = shallowRef<Promise<void>>()
 function toggleFavorite() {
   const current = card.value
@@ -59,8 +59,9 @@ async function showSheet() {
   stopAutoNext()
   busy.value = true
   try {
-    const states = await invoke<SheetItem[]>('answer_sheet', { bank, mode })
-    if (states.length !== card.value.total) throw new Error()
+    const data = await invoke<ArrayBuffer | number[]>('answer_sheet', { bank, mode })
+    const states = new Uint8Array(data)
+    if (states.length !== card.value.total || states.some(n => n > 10 || (n & 3) === 3)) throw new Error()
     sheet.value = states
   } catch { error.value = '答题卡读取失败，请重试' }
   finally { busy.value = false }

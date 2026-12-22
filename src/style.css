@@ -5,19 +5,16 @@
   --blue: #405bf4;
   --muted: #65708b;
   --line: #e9edf5;
-  --edge: 1.5rem;
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
 }
 * { box-sizing: border-box }
-:root.desktop { --edge: 1rem }
 body,h1,h2,p,dl,dd { margin: 0 }
 #app {
   display: flex;
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
-  padding-top: env(safe-area-inset-top);
   overflow: hidden;
 }
 /* Fixed actions and scrolling pages share the same content edges. */
@@ -43,7 +40,7 @@ small { color: var(--muted); font-size: .8125rem; font-weight: 400 }
 h1 { font-size: 1.375rem; line-height: 1.4 }
 h2 { font-size: 1.05rem; margin-bottom: .85rem }
 section { margin-top: 1.35rem }
-header,.row,.bankname,.primary,footer,footer button,.toast,.stepper,.brand span,
+header,.row,.bankname,.primary,footer,footer button,.toast,.brand span,
 .identity,.identity p,.result { display: flex; align-items: center; gap: .55rem }
 header { height: 4.65rem; font-weight: 700; font-size: 1.4rem }
 .primary {
@@ -99,7 +96,7 @@ progress::-moz-progress-bar { background: var(--blue); border-radius: 1rem }
 .numbers div+div { border-left: 1px solid var(--line) }
 .numbers dt { font-size: .8rem; color: var(--muted) }
 .numbers dd { font: 700 1.55rem/1.1 Arial }
-nav { border-top: 1px solid var(--line); padding: .5rem 0 calc(.5rem + env(safe-area-inset-bottom)) }
+nav { border-top: 1px solid var(--line); padding: .5rem 0 calc(.5rem + var(--bottom, 0px)) }
 nav a,.empty { display: flex; flex-direction: column; align-items: center; justify-content: center }
 nav a { font-size: .78rem; gap: .22rem; min-height: 3.35rem; color: #717d96 }
 nav svg { width: 1.5rem; height: 1.5rem }
@@ -112,13 +109,9 @@ nav .router-link-exact-active svg { fill: #e4e9ff }
 .identity p { color:var(--muted); font-size:.85rem; gap:.25rem; justify-content:center; margin-top:.34rem }
 .row { min-height: 3.55rem; gap: .75rem; font-size: .98rem; font-weight: 500 }
 .row+.row { border-top: 1px solid var(--line) }
-.row small,.stepper { margin-left: auto }
+.row small { margin-left: auto }
 .row .lucide-chevron-right { color: #94a3bb; width: 1.12rem }
 .row .lucide-hard-drive { color: var(--blue) }
-.stepper { gap: .2rem; color: var(--blue) }
-.stepper button { min-width: 2.35rem; height: 2.5rem; display: grid; place-items: center }
-.stepper button:nth-child(2) { min-width: 3.1rem; color: #172441; font-variant-numeric: tabular-nums }
-.stepper svg { width: 1.12rem }
 
 .bar { justify-content:space-between; font-size:1.1rem; height:4.5rem; padding:0 calc(var(--edge) - .625rem) }
 .bar a,.bar button,.bar span { display: grid; place-items: center; width: 2.75rem; height: 2.75rem }
@@ -151,10 +144,10 @@ nav .router-link-exact-active svg { fill: #e4e9ff }
 aside { margin-top: 1.2rem }
 .result img { width: 2.8rem }
 aside p { margin-top: .45rem; font-size: .94rem; color: #4e5e7c; line-height: 1.8 }
-footer { padding: .75rem var(--edge) calc(1.5rem + env(safe-area-inset-bottom)); gap: .8rem }
+footer { padding: .75rem var(--edge) calc(1.5rem + var(--bottom, 0px)); gap: .8rem }
 footer button { flex: 1; justify-content: center; height: 3rem; font-weight: 600; color: var(--blue) }
 footer .primary { flex: 2.2 }
-.empty { gap: 1rem; padding-bottom: calc(1.5rem + env(safe-area-inset-bottom)) }
+.empty { gap: 1rem; padding-bottom: calc(1.5rem + var(--bottom, 0px)) }
 .empty img { margin-top: auto; width: 8rem }
 .empty .numbers { width: 100%; margin-block: 1rem }
 .empty .primary { flex: none; width: 100%; margin-top: auto }
@@ -164,12 +157,6 @@ footer .primary { flex: 2.2 }
   width: max-content; max-width: 95%; border-radius: .45rem;
 }
 
-@media (max-width: 379px) {
-  :root:not(.desktop) { --edge: 1.1rem }
-}
-@media (max-width: 345px) {
-  :root:not(.desktop) { font-size: 14px }
-}
 @media (hover:hover) {
   .option:enabled:hover { border-color: var(--blue); background: #f6f8ff }
   .shortcuts a:hover,.bankname:hover,.sheet a.row:hover,nav a:hover { color: var(--blue) }
@@ -187,12 +174,6 @@ footer .primary { flex: 2.2 }
 .welcome { margin:auto 0; display:flex; flex-direction:column; align-items:center; gap:1rem; text-align:center; padding:1rem 0 4rem }
 .welcome img { width:9rem }
 .bankname span,.record-title span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-:root:not(.desktop) .home {
-  --space: clamp(.45rem, calc(6vh - 2rem), 1.45rem);
-  padding-bottom:var(--space);
-  overscroll-behavior:contain;
-}
-:root:not(.desktop) .home .brand { height:clamp(3rem, 9vh, 4.65rem) }
 .hero { flex:1 0 auto; display:flex; flex-direction:column }
 .dial-space { flex:1; min-height:11.5rem; display:grid; place-items:center; container-type:size }
 .dial i { font-style:normal }
@@ -205,14 +186,6 @@ footer .primary { flex: 2.2 }
   .dial b { font-size:2.45rem }
   .dial small { font-size:1.15rem }
   .dial span { font-size:.73rem }
-}
-@media (max-height: 625px) {
-  :root:not(.desktop) .home .welcome img { width:6rem }
-  :root:not(.desktop) .daily h2 { font-size:.88rem; margin-bottom:.25rem }
-  :root:not(.desktop) .home .brand { height:2.75rem }
-  :root:not(.desktop) .home .numbers div { gap:0 }
-  :root:not(.desktop) .home .primary { height:2.9rem }
-  :root:not(.desktop) .home .shortcuts a { gap:.2rem }
 }
 .welcome .primary { margin-top:1rem; width:100% }
 .welcome p,.subtle,.importer p,dialog p { font-size:.9rem; color:var(--muted); line-height:1.8 }

@@ -16,21 +16,19 @@ pub struct Summary {
 
 // The selected bank is always first. Each question contributes only once to its bank.
 pub fn overview(db: &Connection) -> Result<Vec<Summary>> {
-    let mut stmt = db.prepare(
+    let mut stmt = db.prepare_cached(
         "WITH daily AS (
-            SELECT question, count(*) AS today, sum(correct) AS right_today
-            FROM attempts
-            WHERE answered_at >= unixepoch('now','localtime','start of day','utc')
-              AND answered_at < unixepoch('now','localtime','start of day','+1 day','utc')
-            GROUP BY question
+            SELECT q.bank, count(*) AS today, sum(a.correct) AS right_today
+            FROM attempts a JOIN questions q ON q.id=a.question
+            WHERE a.answered_at >= unixepoch('now','localtime','start of day','utc')
+              AND a.answered_at < unixepoch('now','localtime','start of day','+1 day','utc')
+            GROUP BY q.bank
          )
-         SELECT b.id,b.title,count(*),
-                sum(EXISTS(SELECT 1 FROM attempts WHERE question=q.id)),
-                sum(q.wrong),sum(q.favorite),
-                coalesce(sum(h.today),0),coalesce(sum(h.right_today),0),
+         SELECT b.id,b.title,s.total,s.done,s.wrong,s.favorites,
+                coalesce(h.today,0),coalesce(h.right_today,0),
                 EXISTS(SELECT 1 FROM round_progress WHERE bank=b.id AND mode='ordered')
-         FROM banks b JOIN questions q ON q.bank=b.id
-         LEFT JOIN daily h ON h.question=q.id GROUP BY b.id
+         FROM banks b JOIN bank_stats s ON s.bank=b.id
+         LEFT JOIN daily h ON h.bank=b.id
          ORDER BY b.id=(SELECT bank FROM selected) DESC,b.id DESC"
     )?;
     let rows = stmt.query_map([], |r| {
@@ -138,6 +136,10 @@ pub fn import(db: &mut Connection, title: &str, rows: &[Question]) -> Result<()>
             ])?;
         }
     }
+    tx.execute(
+        "INSERT INTO bank_stats(bank,total) VALUES(?1,?2)",
+        params![bank, rows.len() as i64],
+    )?;
     select(&tx, bank)?;
     tx.commit()
 }

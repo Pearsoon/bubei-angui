@@ -1,4 +1,6 @@
 mod banks;
+#[cfg(desktop)]
+mod desktop;
 mod office;
 mod picker;
 mod study;
@@ -70,26 +72,22 @@ async fn overview(db: State<'_, Database>) -> DbReply {
 }
 
 #[tauri::command]
-fn save_template(app: tauri::AppHandle) -> Result<String, String> {
-    use std::io::{ErrorKind, Write};
-    let dir = app.path().download_dir().map_err(|_| "无法定位下载目录")?;
-    for i in 0..1000 {
-        let suffix = if i == 0 { String::new() } else { format!(" ({i})") };
-        let path = dir.join(format!("不背安规-题库模板{suffix}.xlsx"));
-        match std::fs::File::create_new(&path) {
-            Ok(mut file) => {
-                if file.write_all(include_bytes!("../template.xlsx")).is_err() {
-                    drop(file);
-                    let _ = std::fs::remove_file(&path);
-                    return Err("模板写入失败".into());
-                }
-                return Ok(path.display().to_string());
-            }
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
-            Err(_) => break,
+async fn preferences(db: State<'_, Database>, value: Option<(bool, u32, u32)>) -> DbReply {
+    use rusqlite::OptionalExtension;
+    db.run(move |conn| {
+        if let Some((auto_next, delay, scale)) = value {
+            conn.execute(
+                "INSERT OR REPLACE INTO preferences VALUES(1,?1,?2,?3)",
+                rusqlite::params![auto_next, delay, scale],
+            )?;
+            return Ok(value);
         }
-    }
-    Err("无法保存到下载目录，请检查写入权限".into())
+        conn.query_row(
+            "SELECT auto_next,delay_tenths,scale FROM preferences WHERE singleton=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).optional()
+    }).await
 }
 
 #[derive(Default)]
@@ -146,7 +144,7 @@ async fn set_favorite(
 
 #[tauri::command]
 async fn answer_sheet(db: State<'_, Database>, bank: i64, mode: String) -> DbReply {
-    db.run(move |conn| study::answer_sheet(conn, bank, &mode)).await
+    db.run(move |conn| study::answer_sheet(conn, bank, &mode).map(tauri::ipc::Response::new)).await
 }
 
 #[tauri::command]
@@ -157,53 +155,6 @@ async fn practice(
     action: study::Action,
 ) -> DbReply {
     db.run(move |conn| study::act(conn, bank, &mode, action)).await
-}
-
-#[cfg(desktop)]
-fn resize(window: &tauri::WebviewWindow, percent: u32, initial: bool) -> tauri::Result<u32> {
-    let mut scale = percent.clamp(75, 150);
-    let monitor = window.current_monitor()?;
-    if let Some(monitor) = &monitor {
-        let area = monitor
-            .work_area()
-            .size
-            .to_logical::<f64>(monitor.scale_factor());
-        let max_pct = ((area.height - 48.0) / 8.0)
-            .min((area.width - 24.0) / 4.0)
-            .floor() as u32;
-        scale = scale.min(max_pct.max(1));
-    }
-    window.set_size(tauri::LogicalSize::new(4 * scale, 8 * scale))?;
-    if initial {
-        window.center()?;
-    } else if let Some(monitor) = monitor {
-        // Keep the user's placement; only move the window if it no longer fits.
-        let area = monitor.work_area();
-        let size = window.outer_size()?;
-        let pos = window.outer_position()?;
-        let mut target = pos;
-        let right = area.position.x + area.size.width.saturating_sub(size.width) as i32;
-        let bottom = area.position.y + area.size.height.saturating_sub(size.height) as i32;
-        target.x = pos.x.clamp(area.position.x, right);
-        target.y = pos.y.clamp(area.position.y, bottom);
-        if target != pos {
-            window.set_position(target)?;
-        }
-    }
-    Ok(scale)
-}
-
-#[tauri::command]
-fn window_scale(window: tauri::WebviewWindow, percent: u32, initial: bool) -> Result<Option<u32>, String> {
-    #[cfg(desktop)]
-    return resize(&window, percent, initial)
-        .map(Some)
-        .map_err(|e| e.to_string());
-    #[cfg(mobile)]
-    {
-        let _ = (window, percent, initial);
-        Ok(None)
-    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -229,7 +180,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             overview,
-            save_template,
+            preferences,
+            #[cfg(desktop)]
+            desktop::save_template,
             pick_source,
             import_bank,
             bank_titles,
@@ -238,7 +191,8 @@ pub fn run() {
             set_favorite,
             answer_sheet,
             practice,
-            window_scale
+            #[cfg(desktop)]
+            desktop::window_scale
         ])
         .run(tauri::generate_context!())
         .expect("应用启动失败");
