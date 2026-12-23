@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppDialog from './AppDialog.vue'
 import { questionKinds, type Kind } from './question'
-import { scale, type Card } from './study'
+import { scale } from './appState'
+import type { Card } from './study'
 
 const props = defineProps<{ card: Card, states: Uint8Array }>()
 defineEmits<{ jump: [position: number], close: [] }>()

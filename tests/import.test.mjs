@@ -6,20 +6,38 @@ import { runnerImport } from 'vite'
 const { module: { pickSource } } = await runnerImport('./src/importer.ts')
 const { module: { recognize, changePage } } = await runnerImport('./src/recognition.ts')
 const { module: { dataColumns, preferredSheet, suggestedColumns, columnProblem } } = await runnerImport('./src/tables.ts')
-const { module: study } = await runnerImport('./src/study.ts')
+const { module: library } = await runnerImport('./src/banks.ts')
+const { module: settings } = await runnerImport('./src/appState.ts')
 
 test('同一轮摘要复用请求，慢响应不覆盖新导入的题库', async () => {
   const requests=[]
   globalThis.window={__TAURI_INTERNALS__:{invoke:()=>new Promise(resolve=>requests.push(resolve))}}
-  const old=study.loadBanks()
-  const shared=study.loadBanks(false)
-  const latest=study.loadBanks()
+  const old=library.loadBanks()
+  const shared=library.loadBanks(false)
+  const latest=library.loadBanks()
   assert.equal(requests.length,2)
   requests[1]([{title:'新题库'}])
   await latest
   requests[0]([])
   await Promise.all([old,shared])
-  assert.equal(study.banks.value[0].title,'新题库')
+  assert.equal(library.banks.value[0].title,'新题库')
+})
+
+test('切库和删除只在写入成功后更新摘要，不重新读库', async () => {
+  const list=[1,3,2].map(id=>({id,title:String(id)}))
+  library.banks.value=list
+  const calls=[]
+  globalThis.window={__TAURI_INTERNALS__:{invoke:async(name,args)=>{
+    calls.push([name,args])
+    if(calls.length===2) throw Error('写入失败')
+  }}}
+  await library.selectBank(2)
+  assert.deepEqual(library.banks.value.map(b=>b.id),[2,3,1])
+  await assert.rejects(library.removeBank(list[2]),/写入失败/)
+  assert.equal(library.banks.value.length,3)
+  await library.removeBank(list[2])
+  assert.deepEqual(library.banks.value.map(b=>b.id),[3,1])
+  assert.deepEqual(calls,[['select_bank',{bank:2}],['remove_bank',{bank:2,title:'2'}],['remove_bank',{bank:2,title:'2'}]])
 })
 
 test('快速调整设置只排队最后一次保存', async t => {
@@ -32,11 +50,11 @@ test('快速调整设置只排队最后一次保存', async t => {
     writes.push(value)
     return new Promise(resolve=>{done=resolve})
   }}}
-  await study.initSettings()
-  const saving=study.saveSettings()
-  study.toggleAutoNext()
-  study.autoNextDelay.value=0
-  await study.saveSettings()
+  await settings.initSettings()
+  const saving=settings.saveSettings()
+  settings.toggleAutoNext()
+  settings.autoNextDelay.value=0
+  await settings.saveSettings()
   assert.deepEqual(writes,[[false,8,100]])
   done()
   await new Promise(resolve=>setImmediate(resolve))

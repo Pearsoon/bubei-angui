@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { House, LibraryBig, UserRound, X } from '@lucide/vue'
 import { isTauri } from '@tauri-apps/api/core'
-import { error, resize, scale } from './study'
+import { error, resize, scale } from './appState'
 
 if (import.meta.env.DESKTOP && isTauri()) {
   void resize()

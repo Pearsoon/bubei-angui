@@ -28,28 +28,24 @@ pub struct Page<'a> {
     rows: Vec<(usize, &'a Entry)>,
 }
 
+fn kind_index(entry: &Entry) -> usize {
+    match entry.draft.kind.as_str() {
+        "单选题" => 0, "多选题" => 1, _ => 2,
+    }
+}
+
 impl Review {
     pub fn new(entries: Vec<Entry>) -> Self {
         let mut review = Self { entries, ..Self::default() };
-        review.index();
-        review
-    }
-
-    fn index(&mut self) {
-        self.counts = [0; 3];
-        self.issues.clear();
-        self.warnings.clear();
-        for (i, entry) in self.entries.iter().enumerate() {
+        for (i, entry) in review.entries.iter().enumerate() {
             if entry.key.is_none() {
-                self.issues.push(i);
+                review.issues.push(i);
                 continue;
             }
-            let kind = match entry.draft.kind.as_str() {
-                "单选题" => 0, "多选题" => 1, _ => 2,
-            };
-            self.counts[kind] += 1;
-            if !entry.warning.is_empty() { self.warnings.push(i); }
+            review.counts[kind_index(entry)] += 1;
+            if !entry.warning.is_empty() { review.warnings.push(i); }
         }
+        review
     }
 
     // Stable source indices survive filtering and page changes. When the final
@@ -84,8 +80,21 @@ impl Review {
         draft.source.clone_from(&old.draft.source);
         let next = check_draft(draft);
         if next.key.is_none() { return Err(next.issue); }
+        // Only valid edits reach here. Keep filtered pages in source order.
+        if old.key.is_some() {
+            self.counts[kind_index(old)] -= 1;
+        } else {
+            let pos = self.issues.binary_search(&index).map_err(|_| "该题目已失效")?;
+            self.issues.remove(pos);
+        }
+        self.counts[kind_index(&next)] += 1;
+        if old.warning.is_empty() != next.warning.is_empty() {
+            match self.warnings.binary_search(&index) {
+                Ok(pos) => { self.warnings.remove(pos); }
+                Err(pos) => self.warnings.insert(pos, index),
+            }
+        }
         *old = next;
-        self.index();
         Ok(())
     }
 
@@ -131,6 +140,24 @@ mod tests {
         assert!(matches!(page.filter, Filter::All));
         assert_eq!(page.counts, [0,0,12]);
         assert_eq!(review.page(Filter::All, usize::MAX).rows[1].1.draft.source, "第 12 行");
+    }
+
+    #[test]
+    fn edits_match_a_fresh_index() {
+        let mut review = Review::new((0..6).map(|_| check_draft(draft(""))).collect());
+        for (i, duplicate) in [(4,true), (0,true), (2,true), (2,false), (1,false), (1,true)] {
+            let mut edit = draft("错");
+            if duplicate {
+                edit.answer = "B".into();
+                edit.choices = vec!["甲".into(), "甲".into()];
+            }
+            review.edit(i, edit).unwrap();
+            let rebuilt = Review::new(std::mem::take(&mut review.entries));
+            assert_eq!(review.counts, rebuilt.counts);
+            assert_eq!(review.issues, rebuilt.issues);
+            assert_eq!(review.warnings, rebuilt.warnings);
+            review = rebuilt;
+        }
     }
 
     #[test]

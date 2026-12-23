@@ -7,7 +7,8 @@ import { pickSource, type Source } from './importer'
 import { columnProblem, dataColumns, fieldName, fields, preferredSheet, suggestedColumns, type Header } from './tables'
 import { labels, questionKinds } from './question'
 import { changePage, recognize, type Draft, type Entry, type Filter } from './recognition'
-import { banks, loadBanks, scale } from './study'
+import { banks, loadBanks } from './banks'
+import { scale } from './appState'
 import AppDialog from './AppDialog.vue'
 
 const router = useRouter()
@@ -24,15 +25,14 @@ const raw = ref('')
 const source = shallowRef<Source>()
 const sheetIndex = ref(0)
 const table = computed(()=>source.value?.tables[sheetIndex.value])
-const headerIndex = ref(-1)
+const header = shallowRef<Header>()
+const headerIndex = computed(()=>header.value?.row ?? -1)
 const columns = ref<string[]>([])
 const showColumns = ref(false)
-const customHeader=shallowRef<Header>()
-const header = computed(()=>customHeader.value ?? table.value?.header)
 const populated = computed(()=>header.value ? dataColumns(header.value) : [])
 const mappingError = computed(()=>populated.value.length ? columnProblem(columns.value) : '没有读到数据，请检查起始行或工作表')
 const content = ref<HTMLElement>()
-let appliedMapping: { headerIndex: number, columns: string[], manual: boolean, custom?:Header } | undefined
+let appliedMapping: { header:Header, columns:string[], manual:boolean } | undefined
 let edited = false
 type Review = Awaited<ReturnType<typeof recognize>>
 const review = shallowRef<Review>()
@@ -87,8 +87,7 @@ async function reset() {
   review.value=undefined
   notice.value=failure.value=filename.value=''
   showColumns.value=false
-  customHeader.value=undefined
-  columns.value=[]
+  setHeader(undefined)
   skipIssues.value=false
   appliedMapping=undefined
 }
@@ -102,20 +101,21 @@ async function showPage(nextFilter:Filter, nextPage?:number) {
   } catch(e) { failure.value=String(e) }
   finally { busy.value=false }
 }
-function suggestColumns() {
+function setHeader(next:Header | undefined, saved?:string[]) {
   failure.value=''
-  columns.value=header.value ? suggestedColumns(header.value) : []
+  header.value=next
+  columns.value=saved ? [...saved] : next ? suggestedColumns(next) : []
 }
-async function changeStart() {
+async function changeStart(event:Event) {
   if (!table.value) return
-  const index=headerIndex.value
+  const select=event.target as HTMLSelectElement
+  const row=Number(select.value)
   busy.value=true
   try {
-    customHeader.value=index===table.value.header.row ? undefined :
-      await invoke<Header>('map_columns',{revision,sheet:sheetIndex.value,row:index})
-    suggestColumns()
+    setHeader(row===table.value.header.row ? table.value.header :
+      await invoke<Header>('map_columns',{revision,sheet:sheetIndex.value,row}))
   } catch(e) {
-    headerIndex.value=customHeader.value?.row ?? table.value.header.row
+    select.value=String(headerIndex.value)
     failure.value=String(e)
   } finally { busy.value=false }
 }
@@ -127,20 +127,12 @@ function setStep(mapping:boolean) {
 function back() {
   if (!source.value) return router.replace('/banks')
   if (!showColumns.value) return reset()
-  if (appliedMapping) {
-    headerIndex.value=appliedMapping.headerIndex
-    columns.value=[...appliedMapping.columns]
-    customHeader.value=appliedMapping.custom
-  } else if (table.value) {
-    customHeader.value=undefined
-    headerIndex.value=table.value.header.row
-    suggestColumns()
-  }
+  setHeader(appliedMapping?.header ?? table.value?.header, appliedMapping?.columns)
   setStep(false)
 }
 async function parseEntries(initial?:Review) {
   failure.value=''
-  if (appliedMapping && appliedMapping.headerIndex === headerIndex.value &&
+  if (appliedMapping && appliedMapping.header.row === headerIndex.value &&
       appliedMapping.columns.length === columns.value.length &&
       appliedMapping.columns.every((field, index) => field === columns.value[index])) {
     setStep(false)
@@ -149,10 +141,10 @@ async function parseEntries(initial?:Review) {
   if (!await allowChange()) return
   busy.value=true
   try {
-    const parsed=initial?.total ? initial : await recognize(revision,sheetIndex.value,table.value ? headerIndex.value : -1,table.value ? columns.value : [])
+    const parsed=initial?.total ? initial : await recognize(revision,sheetIndex.value,headerIndex.value,columns.value)
     skipIssues.value=false
     applyReview(parsed)
-    if (table.value) appliedMapping={headerIndex:headerIndex.value,columns:[...columns.value],manual:showColumns.value,custom:customHeader.value}
+    if (header.value) appliedMapping={header:header.value,columns:[...columns.value],manual:showColumns.value}
     edited=false
     setStep(false)
   } catch(e) {
@@ -169,16 +161,12 @@ async function switchSheet(event: Event) {
   await chooseSheet()
 }
 function chooseSheet(initial?:Review) {
-  customHeader.value=undefined
+  setHeader(table.value?.header)
   appliedMapping=undefined
   edited=false
   review.value=undefined
   setStep(false)
-  if (table.value) {
-    headerIndex.value=table.value.header.row
-    suggestColumns()
-    if (mappingError.value) return
-  }
+  if (table.value && mappingError.value) return
   return parseEntries(initial)
 }
 async function loadSource() {
@@ -279,7 +267,7 @@ async function save() {
       </select>
       <div v-if="table && showColumns" class="mapping">
         <label class="start-row">第一道题
-          <select v-model="headerIndex" aria-label="第一道题所在行" @change="changeStart">
+          <select :value="headerIndex" aria-label="第一道题所在行" @change="changeStart">
             <option v-if="headerIndex+1>=table.starts.length" :value="headerIndex" disabled>未找到题目</option>
             <option v-for="(label,i) in table.starts" :key="i" :value="i-1">第 {{i+1}} 行 · {{label || '空行'}}</option>
           </select>

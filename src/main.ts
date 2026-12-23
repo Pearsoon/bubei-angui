@@ -3,7 +3,7 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
 import Home from './Home.vue'
 import Practice from './Practice.vue'
-import { initSettings } from './study'
+import { initSettings } from './appState'
 import './style.css'
 import 'platform.css'
 

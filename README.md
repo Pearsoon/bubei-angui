@@ -89,8 +89,9 @@ Windows 构建在测试后复用 Release 测试程序，输出 BENCH 行和 Acti
 ## 代码入口
 
 - `src/App.vue`、`src/Home.vue`、`src/Practice.vue`：导航、首页和练习界面。
+- `src/banks.ts` 负责题库摘要缓存、切换和删除；`src/appState.ts` 管理设置、缩放和全局提示；`src/study.ts` 定义练习模式和命令类型。
 - `src/Import.vue`、`src/importer.ts`、`src/recognition.ts`、`src/tables.ts`：文件选择、DOCX 的平台 XML 解析、手动映射与分页预览。翻页和修题共用 `preview_page`，题库名称复用首页摘要，重名由 SQLite 最终校验。
-- `src-tauri/core`：独立 Rust 库，和外壳共用 Cargo.lock。`src/office.rs` 读取文件，`src/recognition/` 识别表格与文本，`src/review.rs` 保留识别结果和筛选索引，`src/banks.rs` 在确认导入时单事务入库。
+- `src-tauri/core`：独立 Rust 库，和外壳共用 Cargo.lock。`src/office.rs` 读取文件，`src/recognition/` 识别表格与文本，`src/review.rs` 首次建索引，改题时增量更新统计和筛选位置，`src/banks.rs` 在确认导入时单事务入库。
 - `src-tauri/src/lib.rs`：本地目录和共享命令。`desktop.rs` 只在桌面端编译，提供窗口缩放和模板保存。`picker.rs` 按目标选择桌面文件对话框或 Android 的 `PickerPlugin.kt`。
 - `vite.config.ts`：按构建目标裁掉桌面专用交互，选择 `src/desktop.css` 或 `src/android.css`。共用样式在 `src/style.css`。
 - `src/question.ts`：导入预览、练习和答题卡共用的题型、选项与答案表示。

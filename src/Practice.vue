@@ -6,7 +6,8 @@ import { ArrowRight, Bookmark, Check, ChevronLeft, LayoutGrid, X } from '@lucide
 import AnswerSheet from './AnswerSheet.vue'
 import StudyNumbers from './StudyNumbers.vue'
 import { answerLetters, includesChoice, labels } from './question'
-import { autoNext, autoNextDelay, error, modes, type Action, type Card, type Mode } from './study'
+import { autoNext, autoNextDelay, error } from './appState'
+import { modes, type Action, type Card, type Mode } from './study'
 
 const bank = Number(useRoute().params.bank)
 const mode = useRoute().params.mode as Mode

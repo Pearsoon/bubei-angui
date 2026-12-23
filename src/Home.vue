@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { isTauri } from '@tauri-apps/api/core'
 import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
   ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check,
 } from '@lucide/vue'
-import { autoNext, autoNextDelay, banks, error, loadBanks, maxDelay, resize, saveSettings, scale, toggleAutoNext, type Summary } from './study'
+import { autoNext, autoNextDelay, error, maxDelay, resize, saveSettings, scale, toggleAutoNext } from './appState'
+import { banks, loadBanks, selectBank, removeBank, type Summary } from './banks'
 import AppDialog from './AppDialog.vue'
 import StudyNumbers from './StudyNumbers.vue'
 import { version } from '../package.json'
@@ -34,23 +35,19 @@ async function select(bank:number) {
   working.value = true
   try {
     await dayRefresh
-    await invoke('select_bank',{bank})
-    // Match overview's selected-first order without recounting every question.
-    banks.value = [...banks.value].sort((a,b) => Number(b.id===bank) - Number(a.id===bank) || b.id-a.id)
+    await selectBank(bank)
     if (route.name === 'banks') await router.replace('/')
   } catch { error.value = '无法切换题库，请重试' }
   finally { working.value = false; refreshDay() }
 }
 async function remove() {
   if (working.value || !removing.value) return
-  const { id, title } = removing.value
+  const bank = removing.value
   working.value = true
   try {
     await dayRefresh
-    await invoke('remove_bank',{bank:id,title})
+    await removeBank(bank)
     dialog.value?.close()
-    // The remaining list already has the same selected-first order as SQLite.
-    banks.value = banks.value.filter(bank => bank.id !== id)
   } catch { dialog.value?.close(); error.value = '删除失败，请重试' }
   finally { working.value = false; refreshDay() }
 }
