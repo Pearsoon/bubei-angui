@@ -86,6 +86,9 @@ async function reset() {
   review.value=undefined
   notice.value=failure.value=filename.value=''
   showColumns.value=false
+  customHeader.value=undefined
+  columns.value=[]
+  skipIssues.value=false
   appliedMapping=undefined
 }
 async function showPage(nextFilter:Filter, nextPage?:number) {
@@ -190,7 +193,10 @@ async function loadSource() {
     title.value=filename.value.replace(/\.[^.]*$/,'').trim().slice(0,60) || '新题库'
     revision=file.initial.revision
     const data=file.source
-    if (!data.tables.length && !data.text) throw Error('没有读到文字内容，请检查文件或直接粘贴题目')
+    if (!data.tables.length && !data.text) {
+      void closeSource()
+      throw Error('没有读到文字内容，请检查文件或直接粘贴题目')
+    }
     source.value=data
     sheetIndex.value=preferredSheet(data.tables,data.text)
     await chooseSheet(file.initial)

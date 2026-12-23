@@ -167,7 +167,11 @@ fn current(db: &Connection, bank: i64, mode: &str, include_text: bool) -> Result
             })
         },
     )?;
-    if card.answered < card.total {
+    // While the current question is unanswered, the next action is always to
+    // submit it. Avoid a second query (and a possible scan) on open and jump.
+    if card.choice.is_none() {
+        card.pending = Some(card.position);
+    } else if card.answered < card.total {
         let mut pos = card.position + 1;
         // Only scan the consecutive answered run. A missing row is also unanswered.
         let mut stmt = db.prepare_cached(

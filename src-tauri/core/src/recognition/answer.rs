@@ -54,8 +54,11 @@ fn letters(raw: &str) -> Option<Vec<usize>> {
 fn resolve(original: &str, kind: &str, choices: &[String]) -> Result<Vec<usize>, &'static str> {
     if kind == BOOL {
         if let Some(value) = truth(original) {
-            return choices.iter().position(|s| truth(s) == Some(value))
-                .map(|i| vec![i]).ok_or("判断答案与选项不符");
+            let mut matches = choices.iter().enumerate()
+                .filter(|(_,s)| truth(s) == Some(value));
+            let (i, _) = matches.next().ok_or("判断答案与选项不符")?;
+            if matches.next().is_some() { return Err("判断答案匹配多个选项，请核对"); }
+            return Ok(vec![i]);
         }
     }
     let mut matched = choices.iter().enumerate()

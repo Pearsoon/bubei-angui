@@ -6,6 +6,44 @@ import { runnerImport } from 'vite'
 const { module: { pickSource } } = await runnerImport('./src/importer.ts')
 const { module: { recognize, changePage } } = await runnerImport('./src/recognition.ts')
 const { module: { dataColumns, preferredSheet, columnProblem } } = await runnerImport('./src/tables.ts')
+const { module: study } = await runnerImport('./src/study.ts')
+
+test('同一轮摘要复用请求，慢响应不覆盖新导入的题库', async () => {
+  const requests=[]
+  globalThis.window={__TAURI_INTERNALS__:{invoke:()=>new Promise(resolve=>requests.push(resolve))}}
+  const old=study.loadBanks()
+  const shared=study.loadBanks(false)
+  const latest=study.loadBanks()
+  assert.equal(requests.length,2)
+  requests[1]([{title:'新题库'}])
+  await latest
+  requests[0]([])
+  await Promise.all([old,shared])
+  assert.equal(study.banks.value[0].title,'新题库')
+})
+
+test('快速调整设置只排队最后一次保存', async t => {
+  const writes=[]
+  let done
+  globalThis.isTauri=true
+  t.after(()=>{delete globalThis.isTauri})
+  globalThis.window={__TAURI_INTERNALS__:{invoke:(_, {value})=>{
+    if (!value) return Promise.resolve([false,8,100])
+    writes.push(value)
+    return new Promise(resolve=>{done=resolve})
+  }}}
+  await study.initSettings()
+  const saving=study.saveSettings()
+  study.toggleAutoNext()
+  study.autoNextDelay.value=0
+  await study.saveSettings()
+  assert.deepEqual(writes,[[false,8,100]])
+  done()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(writes[1],[true,0,100])
+  done()
+  await saving
+})
 
 const header={headings:['题目','','全部选项','正确答案'],row:0,score:10,columns:['题干','','选项','答案'],samples:[['题目一'],[],['甲;乙'],['A'],['说明']]}
 const table={name:'题库',starts:['题目 全部选项 正确答案'],header}

@@ -38,6 +38,7 @@ pub(crate) fn parse(text: &str, sep: char) -> Limit<Vec<Vec<String>>> {
     let invalid = "引号不匹配，请检查表格";
     loop {
         let next = chars.next();
+        if next.is_none() && !quoted && row.is_empty() && start == text.len() { break; }
         let (i,c) = next.unwrap_or((text.len(),'\n'));
         if quoted {
             if next.is_none() { return Err(invalid); }
@@ -67,6 +68,10 @@ pub(crate) fn parse(text: &str, sep: char) -> Limit<Vec<Vec<String>>> {
 
 #[test]
 fn quoted_fields_and_limits() {
+    let terminated = csv("题干,答案\r\n甲,\r\n").unwrap();
+    assert_eq!(terminated.len(), 2);
+    assert_eq!(terminated[1], ["甲",""]);
+    assert_eq!(csv("甲,").unwrap()[0], ["甲",""]);
     let rows = csv("sep=;\r\n题干;A;B;解析;答案\r\n\"他说\"\"甲,乙\"\"\";001;=2+1;;A").unwrap();
     assert_eq!(rows[1], ["他说\"甲,乙\"","001","=2+1","","A"]);
     assert_eq!(csv("题干,答案\n\"甲,\n乙\",B").unwrap()[1], ["甲,\n乙","B"]);

@@ -308,6 +308,7 @@ p.problem { margin-top:.65rem }
 .import-footer .primary { width:100% }
 .edit-question { height:min(49rem,90%); padding:1rem 1.2rem; width:min(23rem,93%) }
 .edit-question form { height:100%; display:flex; flex-direction:column }
-.edit-question section { flex:1; margin-block:0 }
+.edit-question section { flex:1; min-height:0; margin-block:0 }
+.edit-question .problem { max-height:25%; overflow:auto; margin:.5rem 0 0 }
 .edit-question section > small { display:block }
 .edit-question form>div { margin-top:.5rem }

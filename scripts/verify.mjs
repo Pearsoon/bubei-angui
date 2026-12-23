@@ -69,6 +69,10 @@ for (const target of local ? ['windows','android'] : [mode]) {
       }
     })
     privacy = manifest(apk['AndroidManifest.xml'])
+    if (!local) {
+      assert.equal(privacy.app.allowBackup, false, '正式版必须显式关闭系统备份')
+      assert(privacy.app.dataExtractionRules, '缺少 Android 12+ 数据提取规则')
+    }
     const names = Object.keys(apk)
     assert(names.filter(n => n.startsWith('lib/')).every(n => n.startsWith('lib/arm64-v8a/')), '包含非 ARM64 原生库')
     assert(names.some(n => n.endsWith('.dex') && Buffer.from(apk[n]).includes('Lapp/bubei/angui/PickerPlugin;')), '缺少安卓选择器')

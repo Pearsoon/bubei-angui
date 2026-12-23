@@ -130,6 +130,9 @@ fn independent_banks_and_atomic_import() -> Result<()> {
         (1, 0, 1, 1, 1)
     );
     assert_eq!(act(&mut db, 1, "ordered", Open)?.unwrap().position, 2);
+    assert!(remove(&mut db, 1, "已过期的名称").is_err());
+    assert_eq!(answer_sheet(&db, 1, "ordered")?, [2,0]);
+    assert_eq!(overview(&db)?[0].favorites, 1);
     remove(&mut db, 1, "题库 A")?;
     assert_eq!(overview(&db)?[0].correct, 1);
     assert_eq!(act(&mut db, 2, "ordered", Open)?.unwrap().choice, Some(3));

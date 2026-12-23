@@ -81,14 +81,14 @@ const visible = computed(() => layout.value.groups.map(group => {
     .map(number => ({ number, kind: group.name, status: status(number) })) : []
   return { ...group, buttons, offset: buttons.length ? first * rowRem : 0 }
 }))
-const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize)
+let font = 16
 function scroll() {
-  if (viewport.value) scrollRem.value = Math.floor(viewport.value.scrollTop / rem())
+  if (viewport.value) scrollRem.value = Math.floor(viewport.value.scrollTop / font)
 }
 function locate() {
   const el = viewport.value
   if (!el) return
-  const font = rem()
+  font = parseFloat(getComputedStyle(document.documentElement).fontSize)
   viewportRem.value = el.clientHeight / font
   const header = grouped.value ? headingRem : 0
   el.scrollTop = (layout.value.current - header / 2) * font - el.clientHeight / 2

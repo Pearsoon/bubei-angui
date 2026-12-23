@@ -36,10 +36,18 @@ export interface Summary {
 }
 export const banks = shallowRef<Summary[]>([])
 let loaded = false
+let overviewRequest: Promise<void> | undefined
 export async function loadBanks(refresh = true) {
-  if (loaded && !refresh) return
-  banks.value = await invoke<Summary[]>('overview')
-  loaded = true
+  if (!refresh && (loaded || overviewRequest)) return overviewRequest
+  const request = invoke<Summary[]>('overview').then(result => {
+    if (overviewRequest !== request) return
+    banks.value = result
+    loaded = true
+  }).finally(() => {
+    if (overviewRequest === request) overviewRequest = undefined
+  })
+  overviewRequest = request
+  return request
 }
 export const error = ref('')
 export const scale = ref<number | null>(null)
@@ -49,7 +57,8 @@ export const autoNextDelay = ref(0.8)
 type Preferences = [autoNext: boolean, delayTenths: number, scale: number]
 let savedScale = 100
 let ready = false
-let saving = Promise.resolve()
+let saving = false
+let pending: Preferences | undefined
 
 // Each portable copy has its own SQLite file. Read the old WebView keys only once.
 function legacySettings(): Preferences {
@@ -75,11 +84,18 @@ export async function initSettings() {
     if (!stored) saveSettings()
   } catch { error.value = '读取设置失败，本次使用默认设置' }
 }
-export function saveSettings() {
+export async function saveSettings() {
   if (!ready) return
-  const value: Preferences = [autoNext.value, Math.round(autoNextDelay.value * 10), savedScale]
-  saving = saving.then(async () => { await invoke('preferences', { value }) })
-    .catch(() => { error.value = '设置仅在本次使用中生效' })
+  pending = [autoNext.value, Math.round(autoNextDelay.value * 10), savedScale]
+  if (saving) return
+  saving = true
+  while (pending) {
+    const value: Preferences = pending
+    pending = undefined
+    try { await invoke('preferences', { value }) }
+    catch { if (!pending) error.value = '设置仅在本次使用中生效' }
+  }
+  saving = false
 }
 export function toggleAutoNext() {
   autoNext.value = !autoNext.value

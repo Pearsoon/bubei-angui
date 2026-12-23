@@ -54,19 +54,15 @@ pub fn select(db: &Connection, bank: i64) -> Result<()> {
 
 pub fn remove(db: &mut Connection, bank: i64, title: &str) -> Result<()> {
     let tx = db.transaction()?;
+    // Reject a stale confirmation before deleting a potentially large history.
+    tx.query_row("SELECT 1 FROM banks WHERE id=?1 AND title=?2", params![bank, title], |_| Ok(()))?;
     tx.execute("DELETE FROM rounds WHERE bank=?1", [bank])?;
     tx.execute(
         "DELETE FROM attempts WHERE question IN (SELECT id FROM questions WHERE bank=?1)",
         [bank],
     )?;
     tx.execute("DELETE FROM questions WHERE bank=?1", [bank])?;
-    if tx.execute(
-        "DELETE FROM banks WHERE id=?1 AND title=?2",
-        params![bank, title],
-    )? != 1
-    {
-        return Err(rusqlite::Error::InvalidQuery);
-    }
+    tx.execute("DELETE FROM banks WHERE id=?1", [bank])?;
     tx.execute(
         "UPDATE selected SET bank=(SELECT max(id) FROM banks) WHERE bank IS NULL",
         [],

@@ -69,7 +69,11 @@ export async function report(platform, dir, bytes, privacy, local) {
   console.log(summary)
   for (const warning of warnings) console.warn('::warning::'+warning)
   if (!local) {
-    const json = {schema:1, commit:GITHUB_SHA || 'local', platform, bytes, privacy, native, warnings}
+    const delta = Object.fromEntries(Object.entries(bytes)
+      .filter(([key,size]) => Number.isFinite(old.bytes[key]) && size !== old.bytes[key])
+      .map(([key,size]) => [key,size-old.bytes[key]]))
+    const json = {schema:1, commit:GITHUB_SHA || 'local', platform, base:old.commit, delta, bytes, privacy, native, warnings}
+    console.log('AUDIT '+platform+' '+old.commit.slice(0,7)+' '+JSON.stringify({delta,warnings}))
     writeFileSync(dir+'/size-'+platform+'.json', JSON.stringify(json,null,2))
     if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, summary+'\n'+warnings.map(w=>'- '+w).join('\n')+'\n')
   }

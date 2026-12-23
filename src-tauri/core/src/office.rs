@@ -52,20 +52,25 @@ struct Sheet<'a> {
 
 #[derive(Serialize)]
 pub struct Mapping<'a> {
-    headings: &'a [String],
+    headings: Vec<&'a str>,
     row: i32,
     score: u8,
     columns: Vec<&'static str>,
     samples: Vec<Vec<&'a str>>,
 }
 
+// Send only a short, UTF-8 safe hint for mapping; recognition still sees the full cell.
+fn hint(cell: &str) -> &str {
+    cell.char_indices().nth(80).map_or(cell, |(end, _)| &cell[..end])
+}
+
 impl Table {
     fn mapping(&self, at: Option<i32>) -> Mapping<'_> {
         let header = recognition::profile_at(&self.rows, at);
         let samples = header.samples.unwrap_or_default().into_iter().enumerate()
-            .map(|(i,indices)| indices.into_iter().map(|r| self.rows[r][i].as_str()).collect())
+            .map(|(i,indices)| indices.into_iter().map(|r| hint(&self.rows[r][i])).collect())
             .collect();
-        let headings = self.rows.get(header.row as usize).map_or(&[][..], Vec::as_slice);
+        let headings = self.rows.get(header.row as usize).into_iter().flatten().map(|s| hint(s)).collect();
         Mapping { headings, row: header.row, score: header.score, columns: header.columns, samples }
     }
 }
@@ -269,14 +274,16 @@ fn xls(bytes: &[u8], notice: &mut &'static str) -> Result<Vec<Table>> {
         };
         budget -= area(last as usize, col as usize + 1, budget)?;
         let (top, left) = range.start().ok_or(INVALID)?;
-        let mut rows = vec![vec![String::new(); col as usize + 1]; top as usize];
+        let mut rows = vec![Vec::new(); top as usize];
         for values in range.rows() {
-            let mut row = vec![String::new(); left as usize];
-            for value in values {
+            let mut row = Vec::new();
+            for (i, value) in values.iter().enumerate() {
+                if matches!(value, Data::Empty) { continue; }
                 // XLS exposes typed values but not the original numeric format mask.
                 if matches!(value, Data::Int(_) | Data::Float(_) | Data::DateTime(_)) {
                     *notice = CHECK_FORMAT;
                 }
+                if row.len() < left as usize + i { row.resize_with(left as usize + i, String::new); }
                 row.push(display(value, "", notice));
             }
             rows.push(row);
@@ -324,9 +331,7 @@ fn xlsx(bytes: &[u8], notice: &mut &'static str) -> Result<Vec<Table>> {
             continue;
         }
         budget -= rows.len() * width;
-        for row in &mut rows {
-            row.resize_with(width, String::new);
-        }
+        // Missing trailing cells stay implicit, including on very sparse sheets.
         tables.push(Table { name, rows });
     }
     Ok(tables)
@@ -472,6 +477,15 @@ mod tests {
         }
         let Opened::Ready(book) = read("a.XLSX", &include_bytes!("../../template.xlsx")[..]).unwrap() else { panic!() };
         assert_eq!(book.preview().tables[0].header.columns[1], "题干");
+    }
+
+    #[test]
+    fn mapping_limits_long_cells_without_truncating_questions() {
+        let stem = "电💡".repeat(100);
+        let source = Source::pasted(format!("题干\t答案\n{stem}\t对")).unwrap();
+        let (view, entries) = source.initial().unwrap();
+        assert_eq!(view.tables[0].header.samples[0][0].chars().count(), 80);
+        assert_eq!(entries.unwrap()[0].draft.stem, stem);
     }
 
     #[test]

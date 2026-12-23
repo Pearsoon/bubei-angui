@@ -73,7 +73,7 @@ function word(files:Record<string,Uint8Array>) {
   const paragraph=(p:Element)=>{
     let s=''
     for (const run of all(p,'r')) {
-      if (run.namespaceURI!==p.namespaceURI) continue
+      if (run.namespaceURI!==p.namespaceURI || run.closest('del, moveFrom') || run.closest('p')!==p) continue
       for (const el of Array.from(run.children)) {
         if (el.localName==='t') s+=el.textContent
         if (el.localName==='tab') s+='\t'
@@ -85,12 +85,13 @@ function word(files:Record<string,Uint8Array>) {
   const paragraphs:string[]=[], tables:string[][][]=[]
   let lines:string[]=[]
   for (const el of Array.from(body.querySelectorAll('p, tbl'))) {
-    if (el.namespaceURI!==body.namespaceURI || el.parentElement?.closest('tbl, p, del')) continue
+    if (el.namespaceURI!==body.namespaceURI || el.parentElement?.closest('tbl, p, del, moveFrom')) continue
     if (el.localName==='p') lines.push(paragraph(el))
     if (el.localName!=='tbl') continue
     paragraphs.push(lines.join('\n'))
     lines=[]
-    tables.push(all(el,'tr').map(tr=>all(tr,'tc').map(td=>all(td,'p').map(paragraph).join('\n').trim())))
+    tables.push(all(el,'tr').filter(tr=>tr.closest('tbl')===el).map(tr=>
+      all(tr,'tc').filter(td=>td.closest('tr')===tr).map(td=>all(td,'p').map(paragraph).join('\n').trim())))
   }
   paragraphs.push(lines.join('\n'))
   return {paragraphs,tables,images:!!(all(doc,'drawing').length || all(doc,'pict').length)}

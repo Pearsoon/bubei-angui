@@ -113,7 +113,7 @@ async function perform(action: Action) {
     }
     if (action.type === 'finish' && previous) finished.value = previous
     if (!card.value) message.value = action.type === 'finish' ? '本轮练习已完成' :
-      mode === 'wrong' ? '暂无错题' : '还没有收藏题目'
+      mode === 'wrong' ? '暂无错题' : mode === 'favorites' ? '还没有收藏题目' : '题库不存在或已被删除'
   } catch {
     error.value = '操作失败，请重试'
     if (!card.value) message.value = '无法打开练习'

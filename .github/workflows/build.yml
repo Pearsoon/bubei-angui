@@ -42,7 +42,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Test question recognition
+      - name: Test import and state transitions
+        if: matrix.platform == 'windows' || inputs.platform == 'android'
         run: npm test
       - run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@v2
