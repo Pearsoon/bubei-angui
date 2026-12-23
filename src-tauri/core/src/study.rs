@@ -70,22 +70,39 @@ pub fn set_favorite(db: &Connection, bank: i64, mode: &str, id: i64, favorite: b
 
 // One byte per position: questionKinds index << 2 | (0 pending, 1 right, 2 wrong).
 pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<u8>> {
-    let mut stmt = db.prepare_cached(
-        "SELECT CASE kind WHEN '单选题' THEN 0 WHEN '多选题' THEN 4 WHEN '判断题' THEN 8 END
-              + CASE WHEN choice IS NULL THEN 0 WHEN choice=answer THEN 1 ELSE 2 END
-         FROM (
-             SELECT q.kind,q.answer,r.choice,q.id AS ordinal
-             FROM round_progress s JOIN questions q ON q.bank=s.bank
-             LEFT JOIN rounds r ON r.bank=s.bank AND r.mode=s.mode AND r.position=q.id-s.first_id+1
-             WHERE s.bank=?1 AND s.mode=?2 AND s.first_id IS NOT NULL
-             UNION ALL
-             SELECT q.kind,q.answer,r.choice,r.position
-             FROM round_progress s JOIN rounds r USING(bank,mode) JOIN questions q ON r.question=q.id
-             WHERE s.bank=?1 AND s.mode=?2 AND s.first_id IS NULL
-         ) ORDER BY ordinal",
+    let tx = db.unchecked_transaction()?;
+    // Read the immutable kind bytes in id order. Only visited questions have a
+    // rounds row, so overlay their scores instead of sorting a full outer list.
+    let mut kinds = tx.prepare_cached(
+        "SELECT CASE q.kind WHEN '单选题' THEN 0 WHEN '多选题' THEN 4 WHEN '判断题' THEN 8 END
+         FROM round_progress s JOIN questions q ON q.id BETWEEN s.first_id AND s.first_id+(s.total-1)
+         WHERE s.bank=?1 AND s.mode=?2 AND s.first_id IS NOT NULL AND q.bank=s.bank
+         ORDER BY q.id",
     )?;
-    let rows = stmt.query_map(params![bank, mode], |r| r.get(0))?;
-    rows.collect()
+    let mut states = kinds.query_map(params![bank, mode], |r| r.get::<_, u8>(0))?
+        .collect::<Result<Vec<_>>>()?;
+    if states.is_empty() {
+        // Legacy rounds, random and review modes keep their exact saved order.
+        let mut stmt = tx.prepare_cached(
+            "SELECT CASE q.kind WHEN '单选题' THEN 0 WHEN '多选题' THEN 4 WHEN '判断题' THEN 8 END
+                  + CASE WHEN r.choice IS NULL THEN 0 WHEN r.choice=q.answer THEN 1 ELSE 2 END
+             FROM rounds r JOIN questions q ON r.question=q.id
+             WHERE r.bank=?1 AND r.mode=?2 ORDER BY r.position",
+        )?;
+        let rows = stmt.query_map(params![bank, mode], |r| r.get(0))?;
+        return rows.collect();
+    }
+    let mut scores = tx.prepare_cached(
+        "SELECT r.position,CASE WHEN r.choice=q.answer THEN 1 ELSE 2 END
+         FROM rounds r JOIN questions q ON r.question=q.id
+         WHERE r.bank=?1 AND r.mode=?2 AND r.choice IS NOT NULL",
+    )?;
+    let mut rows = scores.query(params![bank, mode])?;
+    while let Some(row) = rows.next()? {
+        let index = row.get::<_, usize>(0)?.checked_sub(1).ok_or(InvalidQuery)?;
+        *states.get_mut(index).ok_or(InvalidQuery)? |= row.get::<_, u8>(1)?;
+    }
+    Ok(states)
 }
 
 // Only retain the last requested sheet, never a second copy of question text.
