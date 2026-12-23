@@ -1,0 +1,160 @@
+use super::{markers::markers, norm, Draft, Entry};
+use crate::banks::valid_choice;
+
+const SINGLE: &str = "单选题";
+const MULTI: &str = "多选题";
+const BOOL: &str = "判断题";
+
+pub(super) fn kind_of(value: &str) -> &str {
+    let mut kind = norm(value);
+    kind.retain(|c| !"【】[]()".contains(c));
+    match kind.strip_suffix('题').unwrap_or(&kind) {
+        "单选" | "单项选择" | "单项" | "单一选择" | "单选择" => SINGLE,
+        "多选" | "多项选择" | "多项" | "多选择" => MULTI,
+        "判断" | "是非" | "正误" | "判断正误" => BOOL,
+        "选择" => "",
+        _ => value,
+    }
+}
+
+fn token(s: &str) -> String {
+    norm(s).trim_end_matches(['。','.']).trim_start_matches(['【','(','['])
+        .trim_end_matches(['】',')',']']).to_owned()
+}
+
+fn truth(s: &str) -> Option<bool> {
+    match token(s).as_str() {
+        "对" | "正确" | "是" | "TRUE" | "T" | "√" | "✔" | "✓" => Some(true),
+        "错" | "错误" | "否" | "FALSE" | "F" | "×" | "✗" | "✘" | "X" => Some(false),
+        _ => None,
+    }
+}
+
+fn equivalent(a: &str, b: &str) -> bool {
+    let clean = |c: &char| !c.is_whitespace();
+    a.chars().filter(clean).map(super::width).eq(b.chars().filter(clean).map(super::width))
+}
+
+fn letters(raw: &str) -> Option<Vec<usize>> {
+    let mut out = Vec::new();
+    let mut need_letter = true;
+    for c in raw.chars() {
+        if ('A'..='H').contains(&c) {
+            out.push((c as u8 - b'A') as usize);
+            need_letter = false;
+        } else if !need_letter && ",、;|+/".contains(c) {
+            need_letter = true;
+        } else {
+            return None;
+        }
+    }
+    (!need_letter).then_some(out)
+}
+
+fn resolve(original: &str, kind: &str, choices: &[String]) -> Result<Vec<usize>, &'static str> {
+    if kind == BOOL {
+        if let Some(value) = truth(original) {
+            return choices.iter().position(|s| truth(s) == Some(value))
+                .map(|i| vec![i]).ok_or("判断答案与选项不符");
+        }
+    }
+    let mut matched = choices.iter().enumerate()
+        .filter_map(|(i, s)| equivalent(s, original).then_some(i));
+    if let Some(key) = letters(&token(original)) {
+        if key.len() > 1 && kind != MULTI {
+            if let Some(i) = matched.next() {
+                let possible_multi = kind.is_empty() && key.len() <= choices.len()
+                    && key.iter().enumerate().all(|(j,n)| *n < choices.len() && !key[..j].contains(n));
+                if matched.next().is_some() || possible_multi {
+                    return Err("答案可能是选项文字或多个字母，请核对");
+                }
+                return Ok(vec![i]);
+            }
+        }
+        return Ok(key);
+    }
+    let parts = markers(original);
+    if parts.first().is_some_and(|p| p.start == 0) {
+        for p in &parts {
+            if !choices.get(p.index).is_some_and(|s| p.text.is_empty() || equivalent(s, p.text)) {
+                return Err("答案字母与选项文字不一致");
+            }
+        }
+        return Ok(parts.iter().map(|p| p.index).collect());
+    }
+    if let Some(i) = matched.next() {
+        if matched.next().is_none() {
+            return Ok(vec![i]);
+        }
+    }
+    Err("答案未能匹配选项，请核对")
+}
+
+fn solve(d: &Draft, raw: &str) -> Result<(&'static str, i64), String> {
+    if d.stem.is_empty() { return Err("缺少题干".into()); }
+    if raw.trim().is_empty() { return Err("缺少答案".into()); }
+    let n = d.choices.len();
+    if !(2..=8).contains(&n) || d.choices.iter().any(String::is_empty) {
+        return Err("请连续填写 2 到 8 个选项".into());
+    }
+    let key = resolve(raw.trim(), &d.kind, &d.choices)?;
+    let kind = match d.kind.as_str() {
+        "" if key.len() > 1 => MULTI,
+        "" | SINGLE => SINGLE,
+        MULTI => MULTI,
+        BOOL if n == 2 => BOOL,
+        BOOL => return Err("判断题应有两个选项".into()),
+        other => return Err(format!("未识别的题型：{other}")),
+    };
+    if key.iter().any(|&i| i >= n) {
+        return Err("答案必须使用已有选项的字母".into());
+    }
+    let mask = key.iter().fold(0i64, |m, &i| m | (1 << i));
+    let value = if kind == MULTI { mask } else { key[0] as i64 };
+    if mask.count_ones() as usize != key.len() || (kind == MULTI) != (key.len() > 1)
+        || !valid_choice(kind, n, value) {
+        return Err("答案数量与题型不符".into());
+    }
+    Ok((kind, value))
+}
+
+pub(super) fn check(mut d: Draft, other: &[&str], mut issue: String) -> Entry {
+    d.stem = d.stem.trim().into();
+    d.explanation = d.explanation.trim().into();
+    d.kind = kind_of(&d.kind).to_owned();
+    for c in &mut d.choices {
+        if c.trim().len() != c.len() { *c = c.trim().to_owned(); }
+    }
+    while d.choices.last().is_some_and(String::is_empty) { d.choices.pop(); }
+    if d.kind.is_empty() && (d.choices.is_empty() && truth(&d.answer).is_some()
+        || d.choices.len() == 2 && d.choices.iter().any(|s| truth(s) == Some(true))
+            && d.choices.iter().any(|s| truth(s) == Some(false))) {
+        d.kind = BOOL.into();
+    }
+    if d.kind == BOOL && d.choices.is_empty() { d.choices = vec!["正确".into(), "错误".into()]; }
+    let mut key = None;
+    let mut warning = "";
+    if issue.is_empty() {
+        let result = solve(&d, &d.answer);
+        for &alt in other {
+            if !alt.is_empty() && alt != d.answer && norm(alt) != norm(&d.answer)
+                && (result.is_err() || result != solve(&d, alt)) {
+                issue = format!("答案不一致：{} 与 {alt}，请核对", d.answer);
+                break;
+            }
+        }
+        if issue.is_empty() {
+            match result {
+                Err(err) => issue = err,
+                Ok((kind, value)) => {
+                    d.kind = kind.into();
+                    key = Some(value);
+                    if d.choices.iter().enumerate().any(|(i,c)| d.choices[..i].iter().any(|s| equivalent(s,c))) {
+                        warning = "选项文字重复，按原答案字母保留";
+                    }
+                }
+            }
+        }
+    }
+    Entry { draft: d, key, issue, warning }
+}

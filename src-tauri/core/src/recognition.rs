@@ -1,5 +1,49 @@
 //! Header inference for native workbooks and bounded samples from the WebView.
-use serde::Serialize;
+mod answer;
+mod block;
+mod markers;
+mod table;
+mod text;
+pub use table::recognize_table;
+pub use text::recognize_text;
+use serde::{Serialize, Deserialize};
+use crate::banks::MAX_QUESTIONS as MAX;
+const TOO_MANY: &str = "超过 10,000 题，请拆分后导入";
+type Limit<T> = Result<T, &'static str>;
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Draft {
+    pub source: String,
+    pub kind: String,
+    pub stem: String,
+    pub choices: Vec<String>,
+    pub answer: String,
+    pub explanation: String,
+}
+
+#[derive(Serialize)]
+pub struct Entry {
+    pub draft: Draft,
+    pub key: Option<i64>,
+    pub issue: String,
+    pub warning: &'static str,
+}
+
+pub fn check_draft(draft: Draft) -> Entry {
+    answer::check(draft, &[], String::new())
+}
+
+fn width(c: char) -> char {
+    match c {
+        '！'..='～' => char::from_u32(c as u32 - 0xfee0).unwrap(),
+        '①'..='⑧' => (b'1' + (c as u32 - '①' as u32) as u8) as char,
+        _ => c,
+    }
+}
+
+fn norm(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).map(width).map(|c| c.to_ascii_uppercase()).collect()
+}
 
 const LETTERS: [&str; 8] = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
@@ -9,11 +53,7 @@ fn column(value: &str) -> &'static str {
     }
     let mut name = String::with_capacity(value.len());
     for ch in value.chars() {
-        let c = match ch {
-            '！'..='～' => char::from_u32(ch as u32 - 0xfee0).unwrap(),
-            '①'..='⑧' => (b'1' + (ch as u32 - '①' as u32) as u8) as char,
-            _ => ch,
-        };
+        let c = width(ch);
         if !c.is_whitespace() && !matches!(c, '*' | ':' | '\u{feff}') {
             name.push(c.to_ascii_uppercase());
         }
@@ -122,6 +162,28 @@ pub(crate) fn profile(rows: &[Vec<String>]) -> Header {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parity_with_previous_importer() {
+        #[derive(Deserialize,Default)]
+        #[serde(default)]
+        struct Case {
+            text: String, rows: Vec<Vec<String>>, header: i32, columns: Vec<String>,
+            expected: Vec<serde_json::Value>,
+        }
+        for (i,line) in include_str!("recognition/cases.jsonl").lines().enumerate() {
+            let case: Case = serde_json::from_str(line).unwrap();
+            let entries = if case.rows.is_empty() { recognize_text(&case.text) }
+                else { recognize_table("测试", &case.rows, case.header, &case.columns) }.unwrap();
+            let actual: Vec<_> = entries.into_iter().map(|e| {
+                let d = e.draft;
+                if let Some(key) = e.key {
+                    serde_json::json!([d.kind,d.stem,d.choices,key,d.explanation,e.warning])
+                } else { serde_json::json!([e.issue]) }
+            }).collect();
+            assert_eq!(actual, case.expected, "case {}", i+1);
+        }
+    }
 
     #[test]
     fn headers_keep_positions_and_first_complete_match() {

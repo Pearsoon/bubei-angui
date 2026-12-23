@@ -89,7 +89,7 @@ pub struct Question {
     pub explanation: String,
 }
 
-const MAX_QUESTIONS: usize = 10_000;
+pub(crate) const MAX_QUESTIONS: usize = 10_000;
 
 #[derive(Default)]
 pub struct ImportBatch {

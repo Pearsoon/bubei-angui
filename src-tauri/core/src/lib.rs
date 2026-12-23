@@ -1,7 +1,7 @@
 //! Offline study operations. The host owns scheduling, file selection and UI.
 mod banks;
 mod office;
-mod recognition;
+pub mod recognition;
 mod study;
 
 pub use banks::{ImportBatch, Question, Summary};
