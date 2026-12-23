@@ -80,7 +80,7 @@ APK 使用测试签名。本地复用 .tools/android/debug.keystore，云端默�
 - 快查构建日志中的 `AUDIT` 行即可看到对比提交、非零字节差值和警告。JSON 的 `base` 和 `delta` 提供相同口径。正式 APK 必须通过关闭备份和声明提取规则的检查。
 - EXE、安装包、ZIP、APK 超预算，或单项增长同时超过 3% 和 8 KiB 时发出警告。APK 检查实际权限、备份与原生库提取声明；既有 INTERNET 权限会展示，未批准或新增权限会告警。清单不能证明网络行为或系统备份结果。
 - Web 为 JS、CSS 和 HTML 合计，gzip 是逐文件压缩参考。APK 的 SO 是原始大小，SO 包内、DEX、ARSC、res 是归档内占用。子项与总量不能相加。链接估算按 Windows MAP 符号间距、Android LLD 符号范围归类，受内联、合并及符号可见性影响，不等于删除依赖的收益。
-- 本地执行 `npm run size` 自动选取 release 或 release/master-提交号 中便携 ZIP 修改时间最新的双端包；也可 `npm run size -- release/master-914b80b`。按当前版本文件名和模板校验，固定对比 914b80b，不联网、不重编译、不写报告。前端与链接估算仅在构建时采集。
+- 本地执行 `npm run size` 自动选取 `release`、`release/master-提交号` 或 `release/experiment-提交号` 中便携 ZIP 修改时间最新的双端包，同时校验同目录下的压缩 APK（如有）；也可 `npm run size -- release/master-914b80b`。按当前版本文件名和模板校验，固定对比 914b80b，不联网、不重编译、不写报告。前端与链接估算仅在构建时采集。
 
 ## 性能基准
 

@@ -60,7 +60,7 @@ fn study_workload() -> Result<()> {
     measure("header_50", || recognition::detect_header(black_box(&sample)));
     let mut table = vec![sample.pop().unwrap()];
     table.extend(rows.iter().map(|q| vec![q.stem.clone(), "甲".into(), "乙".into(), "B".into()]));
-    measure("profile_10000", || recognition::profile(black_box(&table)));
+    measure("profile_10000", || recognition::profile_at(black_box(&table), None));
     let columns = ["题干","A","B","答案"].map(String::from);
     let parse = || recognition::recognize_table("测试", &table, 0, &columns).unwrap();
     assert_eq!(parse().iter().filter(|e| e.key == Some(1)).count(), 10_000);

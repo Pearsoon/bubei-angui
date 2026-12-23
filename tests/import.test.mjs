@@ -5,7 +5,7 @@ import { runnerImport } from 'vite'
 // Recognition parity cases are now run in the standalone Rust core.
 const { module: { pickSource } } = await runnerImport('./src/importer.ts')
 const { module: { recognize, changePage } } = await runnerImport('./src/recognition.ts')
-const { module: { dataColumns, preferredSheet, columnProblem } } = await runnerImport('./src/tables.ts')
+const { module: { dataColumns, preferredSheet, suggestedColumns, columnProblem } } = await runnerImport('./src/tables.ts')
 const { module: study } = await runnerImport('./src/study.ts')
 
 test('同一轮摘要复用请求，慢响应不覆盖新导入的题库', async () => {
@@ -56,8 +56,10 @@ test('优先选择有题目的表，空模板不会抢占正文',()=>{
 })
 
 test('稀疏列和延迟出现的示例保持原有列号',()=>{
-  assert.deepEqual(dataColumns(table).map(c=>[c.letter,c.field]),[['A','题干'],['C','选项'],['D','答案'],['E','']])
-  assert.deepEqual(dataColumns(table).at(-1).values,['说明'])
+  const columns=suggestedColumns(header)
+  assert.deepEqual(dataColumns(header).map(c=>[c.letter,columns[c.index]]),[['A','题干'],['C','选项'],['D','答案'],['E','']])
+  assert.deepEqual(dataColumns(header).at(-1).values,['说明'])
+  assert.deepEqual(suggestedColumns({...header,samples:[['甲'],[],['乙']]}),['题干','','选项'])
 })
 
 test('手动选择重复、混合或不连续的列时给出提示',()=>{

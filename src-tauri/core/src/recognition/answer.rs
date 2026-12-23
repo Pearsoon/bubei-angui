@@ -35,12 +35,14 @@ fn equivalent(a: &str, b: &str) -> bool {
     a.chars().filter(clean).map(super::width).eq(b.chars().filter(clean).map(super::width))
 }
 
-fn letters(raw: &str) -> Option<Vec<usize>> {
-    let mut out = Vec::new();
+// Keep the number of letters as well as the mask so repeated answers stay invalid.
+fn letters(raw: &str) -> Option<(i64, usize)> {
+    let (mut mask, mut count) = (0, 0);
     let mut need_letter = true;
     for c in raw.chars() {
         if ('A'..='H').contains(&c) {
-            out.push((c as u8 - b'A') as usize);
+            mask |= 1 << (c as u8 - b'A');
+            count += 1;
             need_letter = false;
         } else if !need_letter && ",、;|+/".contains(c) {
             need_letter = true;
@@ -48,46 +50,48 @@ fn letters(raw: &str) -> Option<Vec<usize>> {
             return None;
         }
     }
-    (!need_letter).then_some(out)
+    (!need_letter).then_some((mask, count))
 }
 
-fn resolve(original: &str, kind: &str, choices: &[String]) -> Result<Vec<usize>, &'static str> {
+fn resolve(original: &str, kind: &str, choices: &[String]) -> Result<(i64, usize), &'static str> {
     if kind == BOOL {
         if let Some(value) = truth(original) {
             let mut matches = choices.iter().enumerate()
                 .filter(|(_,s)| truth(s) == Some(value));
             let (i, _) = matches.next().ok_or("判断答案与选项不符")?;
             if matches.next().is_some() { return Err("判断答案匹配多个选项，请核对"); }
-            return Ok(vec![i]);
+            return Ok((1 << i, 1));
         }
     }
     let mut matched = choices.iter().enumerate()
         .filter_map(|(i, s)| equivalent(s, original).then_some(i));
-    if let Some(key) = letters(token(&norm(original))) {
-        if key.len() > 1 && kind != MULTI {
+    if let Some((mask, count)) = letters(token(&norm(original))) {
+        if count > 1 && kind != MULTI {
             if let Some(i) = matched.next() {
-                let possible_multi = kind.is_empty() && key.len() <= choices.len()
-                    && key.iter().enumerate().all(|(j,n)| *n < choices.len() && !key[..j].contains(n));
+                let possible_multi = kind.is_empty() && mask < (1 << choices.len())
+                    && mask.count_ones() as usize == count;
                 if matched.next().is_some() || possible_multi {
                     return Err("答案可能是选项文字或多个字母，请核对");
                 }
-                return Ok(vec![i]);
+                return Ok((1 << i, 1));
             }
         }
-        return Ok(key);
+        return Ok((mask, count));
     }
     let parts = markers(original);
     if parts.first().is_some_and(|p| p.start == 0) {
+        let mut mask = 0;
         for p in &parts {
             if !choices.get(p.index).is_some_and(|s| p.text.is_empty() || equivalent(s, p.text)) {
                 return Err("答案字母与选项文字不一致");
             }
+            mask |= 1 << p.index;
         }
-        return Ok(parts.iter().map(|p| p.index).collect());
+        return Ok((mask, parts.len()));
     }
     if let Some(i) = matched.next() {
         if matched.next().is_none() {
-            return Ok(vec![i]);
+            return Ok((1 << i, 1));
         }
     }
     Err("答案未能匹配选项，请核对")
@@ -100,21 +104,20 @@ fn solve(d: &Draft, raw: &str) -> Result<(&'static str, i64), String> {
     if !(2..=8).contains(&n) || d.choices.iter().any(String::is_empty) {
         return Err("请连续填写 2 到 8 个选项".into());
     }
-    let key = resolve(raw.trim(), &d.kind, &d.choices)?;
+    let (mask, count) = resolve(raw.trim(), &d.kind, &d.choices)?;
     let kind = match d.kind.as_str() {
-        "" if key.len() > 1 => MULTI,
+        "" if count > 1 => MULTI,
         "" | SINGLE => SINGLE,
         MULTI => MULTI,
         BOOL if n == 2 => BOOL,
         BOOL => return Err("判断题应有两个选项".into()),
         other => return Err(format!("未识别的题型：{other}")),
     };
-    if key.iter().any(|&i| i >= n) {
+    if mask >= (1 << n) {
         return Err("答案必须使用已有选项的字母".into());
     }
-    let mask = key.iter().fold(0i64, |m, &i| m | (1 << i));
-    let value = if kind == MULTI { mask } else { key[0] as i64 };
-    if mask.count_ones() as usize != key.len() || (kind == MULTI) != (key.len() > 1)
+    let value = if kind == MULTI { mask } else { mask.trailing_zeros() as i64 };
+    if mask.count_ones() as usize != count || (kind == MULTI) != (count > 1)
         || !valid_choice(kind, n, value) {
         return Err("答案数量与题型不符".into());
     }

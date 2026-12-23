@@ -67,7 +67,7 @@ fn hint(cell: &str) -> &str {
 impl Table {
     fn mapping(&self, at: Option<i32>) -> Mapping<'_> {
         let header = recognition::profile_at(&self.rows, at);
-        let samples = header.samples.unwrap_or_default().into_iter().enumerate()
+        let samples = header.samples.into_iter().enumerate()
             .map(|(i,indices)| indices.into_iter().map(|r| hint(&self.rows[r][i])).collect())
             .collect();
         let headings = self.rows.get(header.row as usize).into_iter().flatten().map(|s| hint(s)).collect();
@@ -111,7 +111,7 @@ impl Source {
         if word.paragraphs.len() != word.tables.len()+1 { return Err(INVALID); }
         let mut source = Self::default();
         let mut lines = word.paragraphs.into_iter();
-        let mut text = Vec::new();
+        let mut text = Vec::with_capacity(lines.len());
         for rows in word.tables {
             text.push(lines.next().unwrap());
             if recognition::detect_header(&rows).row >= 0 {
@@ -231,9 +231,6 @@ pub fn read(name: &str, reader: impl Read) -> Result<Opened> {
 }
 
 fn parse(bytes: &[u8], word: bool) -> Result<Source> {
-    if bytes.is_empty() || bytes.len() > LIMIT {
-        return Err(INVALID);
-    }
     let mut source = Source::default();
     if word {
         let raw = legacy_text(bytes)?;

@@ -17,10 +17,13 @@ pub fn recognize_table(name: &str, rows: &[Vec<String>], header: i32, columns: &
     for (i,row) in rows.iter().enumerate().skip((header+1) as usize) {
         if !row.iter().zip(columns).any(|(v,c)| !v.is_empty() && !c.is_empty()) { continue; }
         let cell = |n: usize| row.get(n).map_or("", String::as_str);
-        if cell(answer).len() >= 3 && column(cell(answer)) == "答案" && column(cell(stem)) == "题干" { continue; }
+        if rows.get(header as usize) == Some(row) { continue; }
+        if cell(answer).len() >= 3 && column(cell(answer)) == "答案" && column(cell(stem)) == "题干"
+            && columns.iter().enumerate().all(|(j, field)| field.is_empty() || column(cell(j)) == field.as_str())
+        { continue; }
         if out.len() >= MAX { return Err(TOO_MANY); }
         let mut problem = "";
-        let mut choices = Vec::new();
+        let mut choices = Vec::with_capacity(options.len());
         let all = cell(combined);
         if !all.is_empty() {
             let (before,parts,issue) = split(all);

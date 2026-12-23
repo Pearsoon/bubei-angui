@@ -52,13 +52,11 @@ const fullHeight = computed(() => sections.value.length > 1 ? sections.value.red
 const layout = computed(() => {
   const groups = []
   let top = 0, current = -1
+  const wanted = statuses.indexOf(active.value)
   for (const section of sections.value) {
     if (kind.value && section.name !== kind.value) continue
-    const filter = active.value
-    const bytes = props.states
-    const wanted = statuses.indexOf(filter)
     const matches = wanted < 0 ? section.items :
-      section.items.filter(number => (bytes[number - 1] & 3) === wanted)
+      section.items.filter(number => (props.states[number - 1] & 3) === wanted)
     if (!matches.length) continue
     if (groups.length) top += gapRem
     if (grouped.value) top += headingRem
@@ -77,8 +75,7 @@ const viewportRem = ref(maxHeightRem)
 const visible = computed(() => layout.value.groups.map(group => {
   const first = Math.max(0, Math.floor((scrollRem.value - group.top) / rowRem) - 3)
   const last = Math.ceil((scrollRem.value + viewportRem.value - group.top) / rowRem) + 3
-  const buttons = last > first ? group.matches.slice(first * columns, last * columns)
-    .map(number => ({ number, kind: group.name, status: status(number) })) : []
+  const buttons = last > first ? group.matches.slice(first * columns, last * columns) : []
   return { ...group, buttons, offset: buttons.length ? first * rowRem : 0 }
 }))
 let font = 16
@@ -137,10 +134,10 @@ onUnmounted(() => window.removeEventListener('resize', resize))
           gridAutoRows: rowRem + 'rem',
           gridTemplateColumns: 'repeat(' + columns + ', minmax(0,1fr))'
         }">
-          <button v-for="item in group.buttons" :key="item.number" :data-status="item.status" :class="{ long: item.number >= 10000 }"
-            :aria-label="'第' + item.number + '题，' + item.kind + '，' + item.status"
-            :aria-current="item.number === card.position ? 'step' : undefined"
-            @click="$emit('jump', item.number)">{{ item.number }}</button>
+          <button v-for="number in group.buttons" :key="number" :data-status="status(number)" :class="{ long: number >= 10000 }"
+            :aria-label="'第' + number + '题，' + group.name + '，' + status(number)"
+            :aria-current="number === card.position ? 'step' : undefined"
+            @click="$emit('jump', number)">{{ number }}</button>
         </section>
       </section>
       <p v-if="!visible.length" role="status">

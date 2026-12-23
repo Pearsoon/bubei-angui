@@ -13,6 +13,17 @@ fn sample() -> Question {
 }
 
 #[test]
+fn refuse_unknown_schema_without_changing_it() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    for version in [-1, 999] {
+        db.pragma_update(None, "user_version", version)?;
+        assert!(migrate(&mut db).is_err());
+        assert_eq!(db.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?, version);
+    }
+    Ok(())
+}
+
+#[test]
 fn ordered_only_stores_visited_positions_and_handles_id_gaps() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     migrate(&mut db)?;

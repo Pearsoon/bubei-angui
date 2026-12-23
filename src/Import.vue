@@ -4,7 +4,7 @@ import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
 import { pickSource, type Source } from './importer'
-import { columnProblem, dataColumns, fieldName, fields, preferredSheet, type Header } from './tables'
+import { columnProblem, dataColumns, fieldName, fields, preferredSheet, suggestedColumns, type Header } from './tables'
 import { labels, questionKinds } from './question'
 import { changePage, recognize, type Draft, type Entry, type Filter } from './recognition'
 import { banks, loadBanks, scale } from './study'
@@ -28,11 +28,12 @@ const headerIndex = ref(-1)
 const columns = ref<string[]>([])
 const showColumns = ref(false)
 const customHeader=shallowRef<Header>()
-const populated = computed(()=>table.value ? dataColumns(table.value,customHeader.value) : [])
+const header = computed(()=>customHeader.value ?? table.value?.header)
+const populated = computed(()=>header.value ? dataColumns(header.value) : [])
 const mappingError = computed(()=>populated.value.length ? columnProblem(columns.value) : '没有读到数据，请检查起始行或工作表')
 const content = ref<HTMLElement>()
 let appliedMapping: { headerIndex: number, columns: string[], manual: boolean, custom?:Header } | undefined
-const edited = ref(false)
+let edited = false
 type Review = Awaited<ReturnType<typeof recognize>>
 const review = shallowRef<Review>()
 let revision=0
@@ -48,13 +49,13 @@ const skipIssues = ref(false)
 const preview = ref<HTMLElement>()
 const dialog = ref<HTMLDialogElement>()
 const edit = ref<Draft>()
-const editIndex = ref(-1)
+let editIndex = -1
 const editError = ref('')
 
 const confirmChange = shallowRef<(ok: boolean) => void>()
 function allowChange() {
   if (confirmChange.value) return false
-  if (!edited.value) return true
+  if (!edited) return true
   return new Promise<boolean>(resolve => { confirmChange.value = resolve })
 }
 function respond(ok: boolean) {
@@ -79,7 +80,7 @@ function closeSource() {
 onUnmounted(closeSource)
 async function reset() {
   if (busy.value || !await allowChange()) return
-  edited.value=false
+  edited=false
   title.value=''
   void closeSource()
   source.value=undefined
@@ -103,9 +104,7 @@ async function showPage(nextFilter:Filter, nextPage?:number) {
 }
 function suggestColumns() {
   failure.value=''
-  const next:string[]=Array(table.value?.header.samples.length || 0).fill('')
-  for (const col of populated.value) next[col.index]=col.field
-  columns.value=next
+  columns.value=header.value ? suggestedColumns(header.value) : []
 }
 async function changeStart() {
   if (!table.value) return
@@ -154,7 +153,7 @@ async function parseEntries(initial?:Review) {
     skipIssues.value=false
     applyReview(parsed)
     if (table.value) appliedMapping={headerIndex:headerIndex.value,columns:[...columns.value],manual:showColumns.value,custom:customHeader.value}
-    edited.value=false
+    edited=false
     setStep(false)
   } catch(e) {
     failure.value=e instanceof Error ? e.message : String(e)
@@ -172,7 +171,7 @@ async function switchSheet(event: Event) {
 function chooseSheet(initial?:Review) {
   customHeader.value=undefined
   appliedMapping=undefined
-  edited.value=false
+  edited=false
   review.value=undefined
   setStep(false)
   if (table.value) {
@@ -204,7 +203,7 @@ async function loadSource() {
   finally { busy.value=false }
 }
 function openEditor(e:Entry) {
-  editIndex.value=e.index
+  editIndex=e.index
   edit.value={...e.draft,choices:[...e.draft.choices]}
   editError.value=e.issue || ''
   nextTick(()=>dialog.value?.showModal())
@@ -214,9 +213,9 @@ async function saveEdit() {
   busy.value=true
   try {
     const current=review.value
-    const next=await changePage(revision,current.filter,current.page,[editIndex.value,edit.value])
+    const next=await changePage(revision,current.filter,current.page,[editIndex,edit.value])
     applyReview(next)
-    edited.value=true
+    edited=true
     dialog.value?.close()
     if (next.filter!==current.filter || next.page!==current.page)
       nextTick(()=>preview.value?.scrollIntoView({block:'start'}))
@@ -233,7 +232,7 @@ async function save() {
   try {
     await invoke('import_bank',{revision,title:title.value.trim(),skip:skipIssues.value})
     revision=0
-    edited.value=false
+    edited=false
   } catch {
     failure.value='保存失败，请检查题库名称或磁盘空间。'
     return

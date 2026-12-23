@@ -9,10 +9,9 @@ struct Staged {
 }
 
 impl Staged {
-    fn replace(&mut self, source: Option<Source>, review: Review) {
-        self.revision = self.revision.wrapping_add(1);
-        self.source = source;
-        self.review = review;
+    fn clear(&mut self) -> DbReply {
+        *self = Self { revision: self.revision.wrapping_add(1), ..Self::default() };
+        Ok(InvokeResponseBody::Json("null".into()))
     }
 
     fn page(&self, filter: Filter, page: usize) -> DbReply {
@@ -50,8 +49,7 @@ pub async fn open_source(
         let mut staged = slot.lock().map_err(|_| RETRY)?;
         let revision = staged.revision.wrapping_add(1);
         let reply = encoded((name, view, revision, review.page(Filter::All, 0)))?;
-        let keep = source.has_tables();
-        staged.replace(keep.then_some(source), review);
+        *staged = Staged { revision, source: source.has_tables().then_some(source), review };
         Ok(reply)
     })).await
 }
@@ -122,27 +120,20 @@ pub async fn import_bank(
             let mut store = connection.lock().map_err(|_| RETRY)?;
             s.review.save(&mut store, &title, skip).map_err(super::db_error)?;
         }
-        s.replace(None, Review::default());
-        Ok(InvokeResponseBody::Json("null".into()))
+        s.clear()
     }).await
 }
 
 #[tauri::command]
 pub async fn close_source(session: State<'_, Session>, revision: u32) -> DbReply {
-    session.with(revision, |s| {
-        s.replace(None, Review::default());
-        Ok(InvokeResponseBody::Json("null".into()))
-    }).await
+    session.with(revision, Staged::clear).await
 }
 
 #[test]
 fn stale_requests_cannot_clear_newer_edits() {
     let session = Session::default();
     tauri::async_runtime::block_on(async {
-        session.with(0, |s| {
-            s.replace(None, Review::default());
-            s.page(Filter::All, 0)
-        }).await.unwrap();
+        session.with(0, Staged::clear).await.unwrap();
         assert!(session.with(0, |_| panic!("stale request executed")).await.is_err());
     });
 }

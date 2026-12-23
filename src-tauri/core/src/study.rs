@@ -4,24 +4,13 @@ use serde::{Deserialize, Serialize};
 pub fn migrate(db: &mut Connection) -> Result<()> {
     db.pragma_update(None, "foreign_keys", true)?;
     let tx = db.transaction()?;
-    let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?;
-    if !(0..=5).contains(&version) {
-        return Err(InvalidQuery);
-    }
-    if version == 0 {
-        tx.execute_batch(include_str!("init.sql"))?;
-    }
-    if version < 2 {
-        tx.execute_batch(include_str!("v2.sql"))?;
-    }
-    if version < 3 {
-        tx.execute_batch(include_str!("v3.sql"))?;
-    }
-    if version < 4 {
-        tx.execute_batch(include_str!("v4.sql"))?;
-    }
-    if version < 5 {
-        tx.execute_batch(include_str!("v5.sql"))?;
+    let migrations = [
+        include_str!("init.sql"), include_str!("v2.sql"), include_str!("v3.sql"),
+        include_str!("v4.sql"), include_str!("v5.sql"),
+    ];
+    let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, usize>(0))?;
+    for sql in migrations.get(version..).ok_or(InvalidQuery)? {
+        tx.execute_batch(sql)?;
     }
     tx.commit()
 }

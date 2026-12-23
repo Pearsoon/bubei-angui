@@ -64,12 +64,12 @@ function listPrefix(bytes?:Uint8Array) {
   }
 }
 
-function word(files:Record<string,Uint8Array>) {
-  if (!files['word/document.xml']) throw Error('缺少 Word 正文，请另存为 .docx')
-  const doc=xml(files['word/document.xml'])
+function word(document:Uint8Array, numbering:Uint8Array) {
+  if (!document.length) throw Error('缺少 Word 正文，请另存为 .docx')
+  const doc=xml(document)
   const body=all(doc,'body')[0]
   if(!body) throw Error('Word 正文为空')
-  const prefix=listPrefix(files['word/numbering.xml'])
+  const prefix=listPrefix(numbering.length ? numbering : undefined)
   const paragraph=(p:Element)=>{
     let s=''
     for (const run of all(p,'r')) {
@@ -119,9 +119,6 @@ export async function pickSource(paste?:string) {
     return data
   }
   const name=decode(field())
-  const document=field(), numbering=field()
-  const files:Record<string,Uint8Array>={'word/document.xml':document}
-  if (numbering.length) files['word/numbering.xml']=numbering
-  const doc=ready(await invoke<Packet>('open_source',{word:word(files)}))
-  return {...doc,name}
+  const doc=word(field(),field())
+  return {...ready(await invoke<Packet>('open_source',{word:doc})),name}
 }

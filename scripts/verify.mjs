@@ -8,7 +8,7 @@ import { report } from './size.mjs'
 const [mode, input] = process.argv.slice(2)
 const local = mode === 'local'
 function latest() {
-  const dirs = ['release', ...readdirSync('release').filter(n => /^master-[a-f0-9]+$/.test(n)).map(n=>'release/'+n)]
+  const dirs = ['release', ...readdirSync('release').filter(n => /^(master|experiment)-[a-f0-9]+$/.test(n)).map(n=>'release/'+n)]
   const zip = '/bubei-angui-windows-x64.zip'
   const matches = dirs.filter(d=>existsSync(d+zip) && readdirSync(d).some(f=>f.endsWith('.apk')))
   assert(matches.length, '请指定包含双端安装包的目录：npm run size -- release/master-提交号')
@@ -76,12 +76,13 @@ for (const target of local ? ['windows','android'] : [mode]) {
     const names = Object.keys(apk)
     assert(names.filter(n => n.startsWith('lib/')).every(n => n.startsWith('lib/arm64-v8a/')), '包含非 ARM64 原生库')
     assert(names.some(n => n.endsWith('.dex') && Buffer.from(apk[n]).includes('Lapp/bubei/angui/PickerPlugin;')), '缺少安卓选择器')
-    const lib = Buffer.from(apk['lib/arm64-v8a/libbubei_angui_lib.so'])
+    const name = 'lib/arm64-v8a/libbubei_angui_lib.so'
+    const lib = Buffer.from(apk[name])
     bytes.SO = lib.length
     assert(!lib.includes('window_scale') && !lib.includes('save_template'), 'APK 包含桌面命令')
-    if (process.env.BUBEI_COMPARE_APK === '1') {
-      const name = 'lib/arm64-v8a/libbubei_angui_lib.so'
-      const compressed = unzipSync(artifact(config.productName + '-' + version + '-android-arm64-compressed.apk', 'APK压缩'), {
+    const compressedName = config.productName + '-' + version + '-android-arm64-compressed.apk'
+    if (process.env.BUBEI_COMPARE_APK === '1' || local && existsSync(dir+'/'+compressedName)) {
+      const compressed = unzipSync(artifact(compressedName, 'APK压缩'), {
         filter(entry) {
           if (entry.name === name) bytes['SO压缩'] = entry.size
           return true

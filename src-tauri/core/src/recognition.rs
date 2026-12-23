@@ -66,13 +66,11 @@ fn column(value: &str) -> &'static str {
         }
     }
     let name = name.trim_end_matches(['.', '、']);
-    // The preview uses the same vocabulary to skip repeated headers.
-    for line in include_str!("header-pair.txt").lines() {
-        if line.split_ascii_whitespace().any(|word| word == name) {
-            return line.split_ascii_whitespace().next().unwrap();
-        }
-    }
     match name {
+        "题干" | "试题题干" | "题目题干" | "题目" | "题目名称" | "题目内容" | "试题内容"
+        | "题干内容" | "问题" | "问题描述" | "试题" | "内容" | "QUESTION" | "STEM" => "题干",
+        "答案" | "试题答案" | "题目答案" | "正确答案" | "标准答案" | "参考答案" | "正确选项"
+        | "答案内容" | "ANSWER" | "KEY" => "答案",
         "题型" | "题型名称" | "类型" | "题目类型" | "试题类型" | "TYPE" => "题型",
         "选项" | "参考选项" | "试题选项" | "备选项" | "候选项" | "选项内容" | "全部选项"
         | "答案选项" | "OPTIONS" => "选项",
@@ -99,26 +97,18 @@ pub struct Header {
     pub score: u8,
     pub columns: Vec<&'static str>,
     // Row indices only: never send duplicate copies of long cell strings.
-    pub(crate) samples: Option<Vec<Vec<usize>>>,
+    pub(crate) samples: Vec<Vec<usize>>,
 }
 
 // A title such as “题目” alone must not outrank a populated answer table.
 // Stop at the first complete header; repeated headers must not drop earlier rows.
 pub fn detect_header(rows: &[Vec<String>]) -> Header {
-    let mut best = Header { row: -1, score: 0, columns: Vec::new(), samples: None };
+    let mut best = Header { row: -1, score: 0, columns: Vec::new(), samples: Vec::new() };
     for (i, row) in rows.iter().take(50).enumerate() {
         let columns: Vec<_> = row.iter().map(|s| column(s)).collect();
-        if !columns.contains(&"题干") {
-            // A manually selected header may contain only options and an answer.
-            if rows.len() == 1 {
-                best.columns = columns;
-            }
-            continue;
-        }
-        let options = columns.contains(&"选项") || columns.contains(&"A") && columns.contains(&"B");
-        let score = 5 + 3 * u8::from(columns.contains(&"答案")) + 2 * u8::from(options);
+        let score = header_score(|name| columns.contains(&name));
         if score > best.score {
-            best = Header { row: i as i32, score, columns, samples: None };
+            best = Header { row: i as i32, score, columns, samples: Vec::new() };
             if score == 10 {
                 break;
             }
@@ -127,18 +117,18 @@ pub fn detect_header(rows: &[Vec<String>]) -> Header {
     best
 }
 
-// A complete workbook is available locally. Sample even late, sparse columns and
-// rank sheets by populated fields, not by unused headings in a template.
-#[cfg(test)]
-pub(crate) fn profile(rows: &[Vec<String>]) -> Header {
-    profile_at(rows, None)
+fn header_score(has: impl Fn(&str) -> bool) -> u8 {
+    if !has("题干") { return 0; }
+    let options = has("选项") || has("A") && has("B");
+    5 + 3 * u8::from(has("答案")) + 2 * u8::from(options)
 }
 
+// Rank sheets by populated fields, not by unused headings in a template.
 pub(crate) fn profile_at(rows: &[Vec<String>], at: Option<i32>) -> Header {
     let mut header = match at {
         None => detect_header(rows),
         Some(row) => Header {
-            row, score: 0, samples: None,
+            row, score: 0, samples: Vec::new(),
             columns: rows.get(row as usize).map(|r| r.iter().map(|s| column(s)).collect()).unwrap_or_default(),
         },
     };
@@ -157,15 +147,9 @@ pub(crate) fn profile_at(rows: &[Vec<String>], at: Option<i32>) -> Header {
             }
         }
     }
-    let filled = |name| header.columns.iter().zip(&samples)
-        .any(|(&field, data)| field == name && !data.is_empty());
-    let options = filled("选项") || filled("A") && filled("B");
-    header.score = if !filled("题干") {
-        0
-    } else {
-        5 + 3 * u8::from(filled("答案")) + 2 * u8::from(options)
-    };
-    header.samples = Some(samples);
+    header.score = header_score(|name| header.columns.iter().zip(&samples)
+        .any(|(&field, data)| field == name && !data.is_empty()));
+    header.samples = samples;
     header
 }
 
@@ -219,15 +203,15 @@ mod tests {
     fn rank_real_data_and_keep_late_columns() {
         let mut rows = vec![["题干", "A", "B", "答案"].map(String::from).to_vec()];
         rows.push(rows[0].clone());
-        assert_eq!(profile(&rows).score, 0);
+        assert_eq!(profile_at(&rows, None).score, 0);
         rows.pop();
         rows.push(vec!["说明".into()]);
-        assert_eq!(profile(&rows).score, 5);
+        assert_eq!(profile_at(&rows, None).score, 5);
         rows.push(["甲", "1", "2", "A", "", "说明"].map(String::from).to_vec());
         rows.push(["乙", "1", "3", "A"].map(String::from).to_vec());
-        let result = profile(&rows);
+        let result = profile_at(&rows, None);
         assert_eq!(result.score, 10);
-        let samples = result.samples.unwrap();
+        let samples = result.samples;
         assert_eq!(samples[1], [2]);
         assert_eq!(samples[2], [2, 3]);
         assert!(samples[4].is_empty());
