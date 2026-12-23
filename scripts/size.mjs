@@ -11,7 +11,7 @@ const baseline = {
 const budgets = { ZIP:1.75, Setup:1.6, APK:6.25, EXE:3.2 }
 const allowed = ['android.permission.INTERNET','app.bubei.angui.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION']
 
-// Fetch only a small report from a successful earlier master push. Never download installers.
+// Only Build produces reports. A manual run may have built just one platform.
 async function previous(platform) {
   const fallback = { commit:baseline.commit, bytes:baseline[platform] }
   if (!GH_TOKEN || !GITHUB_RUN_ID) return fallback
@@ -23,12 +23,13 @@ async function previous(platform) {
     return response
   }
   try {
-    const runs = await (await api('workflows/build.yml/runs?branch=master&status=success&event=push&per_page=15')).json()
-    const run = runs.workflow_runs.find(r => r.id < Number(GITHUB_RUN_ID) && r.head_repository?.full_name === GITHUB_REPOSITORY)
-    if (!run) return fallback
     const name = 'size-'+platform
-    const list = await (await api('runs/'+run.id+'/artifacts?name='+name)).json()
-    const item = list.artifacts.find(a => a.name === name && !a.expired && a.size_in_bytes < 100000)
+    const runs = await (await api('workflows/build.yml/runs?branch=master&status=success&per_page=30')).json()
+    const list = await (await api('artifacts?name='+name+'&per_page=100')).json()
+    const run = runs.workflow_runs.find(r => r.id < Number(GITHUB_RUN_ID) && r.head_repository?.full_name === GITHUB_REPOSITORY &&
+      list.artifacts.some(a => a.workflow_run?.id === r.id && !a.expired))
+    if (!run) return fallback
+    const item = list.artifacts.find(a => a.workflow_run?.id === run.id && a.name === name && !a.expired && a.size_in_bytes < 100000)
     if (!item) return fallback
     const data = await (await api('artifacts/'+item.id+'/zip')).arrayBuffer()
     const file = name+'.json'
@@ -75,6 +76,10 @@ export async function report(platform, dir, bytes, privacy, local) {
     const json = {schema:1, commit:GITHUB_SHA || 'local', platform, base:old.commit, delta, bytes, privacy, native, warnings}
     console.log('AUDIT '+platform+' '+old.commit.slice(0,7)+' '+JSON.stringify({delta,warnings}))
     writeFileSync(dir+'/size-'+platform+'.json', JSON.stringify(json,null,2))
+    if (process.env.GITHUB_OUTPUT) {
+      const sizes = ['EXE','ZIP','Setup','APK','APK压缩'].filter(k=>bytes[k]).map(k=>k+' '+bytes[k]+' B')
+      appendFileSync(process.env.GITHUB_OUTPUT, 'summary='+sizes.join(' | ')+' | 告警 '+warnings.length+'\n')
+    }
     if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, summary+'\n'+warnings.map(w=>'- '+w).join('\n')+'\n')
   }
 }

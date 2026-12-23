@@ -7,14 +7,16 @@ on:
         type: choice
         default: all
         options: [all, windows, android]
+      compare_apk:
+        description: 额外构建压缩 APK 并校验一致性
+        type: boolean
+        default: false
   push:
-    branches: [master, experiment/native-size]
     tags: ['v*']
-    paths-ignore: ['**/*.md', 'docs/**']
 
 concurrency:
   group: build-${{ github.event_name }}-${{ github.ref }}-${{ inputs.platform || 'all' }}
-  cancel-in-progress: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -23,7 +25,7 @@ permissions:
 env:
   RUSTUP_TOOLCHAIN: 1.100.1
   NDK_VERSION: 28.2.13676358
-  BUBEI_COMPARE_APK: ${{ github.ref_name == 'experiment/native-size' && '1' || '0' }}
+  BUBEI_COMPARE_APK: ${{ inputs.compare_apk && '1' || '0' }}
 
 jobs:
   build:
@@ -111,7 +113,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/verify.mjs ${{ matrix.platform }}
       - run: git diff --exit-code -- src-tauri/Cargo.lock package-lock.json
-      - uses: actions/upload-artifact@v6
+      - name: ${{ steps.verify.outputs.summary }}
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.platform == 'windows' && 'windows-x64' || 'android-arm64-test' }}
           path: ${{ steps.verify.outputs.files }}
