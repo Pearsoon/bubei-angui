@@ -42,8 +42,6 @@ function applyReview(next:Review) {
   review.value=next
 }
 const duplicate = computed(()=>bankTitles.value.has(title.value.trim().toLowerCase()))
-const filter=computed(()=>review.value?.filter || 'all')
-const page=computed(()=>review.value?.page || 0)
 const counts=computed(()=>questionKinds.map((kind,i)=>kind.slice(0,-1)+' '+review.value?.counts[i]).join('　'))
 const skipIssues = ref(false)
 const preview = ref<HTMLElement>()
@@ -292,13 +290,13 @@ async function save() {
         <h2>可导入 {{review.valid}} 题</h2>
         <p>{{counts}}</p>
         <div ref="preview" class="switcher review">
-          <button :class="{on:filter==='all'}" @click="showPage('all')">全部 {{review.total}}</button>
-          <button :class="{on:filter==='issue'}" :disabled="!review.issues" @click="showPage('issue')">待修正 {{review.issues}}</button>
-          <button :class="{on:filter==='warning'}" :disabled="!review.warnings" @click="showPage('warning')">提醒 {{review.warnings}}</button>
+          <button :class="{on:review.filter==='all'}" @click="showPage('all')">全部 {{review.total}}</button>
+          <button :class="{on:review.filter==='issue'}" :disabled="!review.issues" @click="showPage('issue')">待修正 {{review.issues}}</button>
+          <button :class="{on:review.filter==='warning'}" :disabled="!review.warnings" @click="showPage('warning')">提醒 {{review.warnings}}</button>
         </div>
         <p v-if="review.warnings" class="caution">有 {{review.warnings}} 题选项重复，将按原答案字母保留。</p>
         <p v-if="review.issues && !skipIssues" class="problem">{{review.valid ? '请修正待处理题目，或勾选下方跳过。' : '请先修正待处理题目。'}}</p>
-        <div v-if="table && (!review.valid || filter==='issue' || appliedMapping?.manual)" class="import-line">
+        <div v-if="table && (!review.valid || review.filter==='issue' || appliedMapping?.manual)" class="import-line">
           <small>{{appliedMapping?.manual ? '已手动指定列' : '列识别有误？'}}</small>
           <button @click="setStep(true)">手动选择列</button>
         </div>
@@ -312,9 +310,9 @@ async function save() {
           <p v-if="e.issue" class="problem">{{e.issue}}</p><p v-if="e.warning" class="caution">{{e.warning}}</p>
         </article>
         <div v-if="review.pages>1" class="import-line pager">
-          <button :disabled="page===0" @click="showPage(filter,page-1)">上一页</button>
-          {{page+1}} / {{review.pages}}
-          <button :disabled="page+1>=review.pages" @click="showPage(filter,page+1)">下一页</button>
+          <button :disabled="review.page===0" @click="showPage(review.filter,review.page-1)">上一页</button>
+          {{review.page+1}} / {{review.pages}}
+          <button :disabled="review.page+1>=review.pages" @click="showPage(review.filter,review.page+1)">下一页</button>
         </div>
       </template>
     </template>
@@ -326,7 +324,7 @@ async function save() {
   <footer v-else-if="review" class="import-footer">
     <p v-if="failure" class="problem" role="alert">{{failure}}</p>
     <label v-if="review.issues && review.valid"><input v-model="skipIssues" :disabled="busy" type="checkbox">跳过 {{review.issues}} 条待修正记录，只导入有效题目</label>
-    <button v-if="review.issues && !skipIssues && filter!=='issue'" class="primary" :disabled="busy" @click="showPage('issue',0)">查看 {{review.issues}} 条待修正记录</button>
+    <button v-if="review.issues && !skipIssues && review.filter!=='issue'" class="primary" :disabled="busy" @click="showPage('issue',0)">查看 {{review.issues}} 条待修正记录</button>
     <button v-else class="primary" :disabled="!canSave" @click="save">{{saving ? '正在保存…' : '确认导入 '+review.valid+' 题'}}</button>
   </footer>
   <AppDialog v-if="confirmChange" heading="确认继续？" @close="respond(false)">

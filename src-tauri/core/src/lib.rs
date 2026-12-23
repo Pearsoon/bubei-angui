@@ -5,7 +5,7 @@ pub mod recognition;
 mod review;
 mod study;
 
-pub use banks::{Question, Summary};
+pub use banks::Summary;
 pub use review::{Filter, Review};
 pub use office::{read as read_source, Source, Opened, Word};
 pub use rusqlite::{Error, Result};
@@ -44,10 +44,6 @@ impl Store {
 
     pub fn overview(&self) -> Result<Vec<Summary>> {
         banks::overview(&self.conn)
-    }
-
-    pub fn import(&mut self, title: &str, rows: &[Question]) -> Result<()> {
-        banks::import(&mut self.conn, title, rows)
     }
 
     pub fn select(&self, bank: i64) -> Result<()> {

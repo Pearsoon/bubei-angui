@@ -36,7 +36,7 @@ for (const density of ['mdpi','hdpi','xhdpi','xxhdpi','xxxhdpi']) {
   for (const name of ['ic_launcher','ic_launcher_round','ic_launcher_foreground'])
     rmSync(join(res,'mipmap-'+density,name+'.png'), {force:true})
 }
-cpSync('src-tauri/icons/android', res, {recursive:true, filter: path => !path.endsWith('.png')})
+cpSync('src-tauri/icons/android', res, {recursive:true})
 const icon = join(res,'mipmap-anydpi-v26/ic_launcher.xml')
 copyFileSync(icon, join(res,'mipmap-anydpi-v26/ic_launcher_round.xml'))
 

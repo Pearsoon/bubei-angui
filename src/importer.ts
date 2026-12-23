@@ -100,14 +100,14 @@ function word(document:Uint8Array, numbering:Uint8Array) {
 // Only DOCX needs the platform XML parser. All other formats stay in Rust.
 export async function pickSource(paste?:string) {
   type Packet=ArrayBuffer|number[]
-  function ready(bytes:Packet) {
-    const data=Array.isArray(bytes) ? Uint8Array.from(bytes) : bytes
+  const bufferOf=(bytes:Packet)=>Array.isArray(bytes) ? Uint8Array.from(bytes).buffer : bytes
+  function ready(data:ArrayBuffer) {
     const [name,source,revision,page]=JSON.parse(new TextDecoder().decode(data)) as [string,Source,number,Page]
     return {name,source,initial:review([revision,page])}
   }
   const result=await invoke<Packet | null>('open_source',{paste})
   if (!result) return
-  const buffer=result instanceof ArrayBuffer ? result : Uint8Array.from(result).buffer
+  const buffer=bufferOf(result)
   const view=new DataView(buffer)
   if (view.getUint8(0)!==0) return ready(buffer)
   let pos=1
@@ -120,5 +120,5 @@ export async function pickSource(paste?:string) {
   }
   const name=decode(field())
   const doc=word(field(),field())
-  return {...ready(await invoke<Packet>('open_source',{word:doc})),name}
+  return {...ready(bufferOf(await invoke<Packet>('open_source',{word:doc}))),name}
 }

@@ -1,5 +1,6 @@
 //! Release-only, opt-in measurements. No app database, WebView or external fixtures.
 use super::*;
+use crate::banks::Question;
 use std::{hint::black_box, time::Instant};
 
 fn measure<T>(name: &str, mut run: impl FnMut() -> T) {
@@ -34,7 +35,7 @@ fn study_workload() -> Result<()> {
     let mut bank = 0;
     measure("import_10000", || {
         bank += 1;
-        db.import(&bank.to_string(), &rows).unwrap()
+        banks::import(&mut db.conn, &bank.to_string(), &rows).unwrap()
     });
     let mode = "ordered";
     let mut card = db.practice(bank, mode, Action::Open)?.unwrap();

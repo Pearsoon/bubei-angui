@@ -54,7 +54,7 @@ fn ordered_only_stores_visited_positions_and_handles_id_gaps() -> Result<()> {
 fn sheet_tracks_committed_answers_and_resets_between_rounds() -> Result<()> {
     let mut store = crate::Store::open(":memory:")?;
     let judge = Question { kind: "判断题".into(), ..sample() };
-    store.import("状态", &[sample(), judge])?;
+    import(&mut store.conn, "状态", &[sample(), judge])?;
     let mode = "ordered";
     let first = store.practice(1, mode, Open)?.unwrap();
     assert_eq!(first.stem.as_deref(), Some("测试"));
@@ -86,7 +86,7 @@ fn sheet_refreshes_after_another_connection_answers() -> Result<()> {
     let path = std::env::temp_dir().join(format!("sheet-{}.sqlite", std::process::id()));
     {
         let mut a = crate::Store::open(&path)?;
-        a.import("练习", &[sample()])?;
+        import(&mut a.conn, "练习", &[sample()])?;
         let id = a.practice(1, "ordered", Open)?.unwrap().id;
         let mut b = crate::Store::open(&path)?;
         assert_eq!(a.answer_sheet(1, "ordered")?, [0]);

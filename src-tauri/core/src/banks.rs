@@ -70,6 +70,7 @@ pub fn remove(db: &mut Connection, bank: i64, title: &str) -> Result<()> {
     tx.commit()
 }
 
+#[cfg(test)]
 pub struct Question {
     pub kind: String,
     pub stem: String,
@@ -103,6 +104,7 @@ pub fn valid_choice(kind: &str, n: usize, value: i64) -> bool {
     }
 }
 
+#[cfg(test)]
 pub fn import(db: &mut Connection, title: &str, rows: &[Question]) -> Result<()> {
     insert(db, title, rows.iter().map(|q| Row {
         kind: &q.kind, stem: &q.stem, choices: &q.choices, answer: q.answer, explanation: &q.explanation,
