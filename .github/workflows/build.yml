@@ -8,9 +8,9 @@ on:
         default: all
         options: [all, windows, android]
   push:
-    branches: [master]
+    branches: [master, experiment/native-size]
     tags: ['v*']
-    paths-ignore: ['**/*.md', 'docs/**']
+    paths-ignore: ['**/*.md', 'docs/**', '.github/workflows/measure.yml']
 
 concurrency:
   group: build-${{ github.event_name }}-${{ github.ref }}-${{ inputs.platform || 'all' }}
@@ -23,6 +23,7 @@ permissions:
 env:
   RUSTUP_TOOLCHAIN: 1.100.1
   NDK_VERSION: 28.2.13676358
+  BUBEI_COMPARE_APK: ${{ github.ref_name == 'experiment/native-size' && '1' || '0' }}
 
 jobs:
   build:

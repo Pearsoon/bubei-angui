@@ -22,7 +22,8 @@ if (!build.includes('resourceConfigurations')) {
 if (!build.includes('isShrinkResources')) {
   build = build.replace('isMinifyEnabled = true', 'isMinifyEnabled = true\n            isShrinkResources = true')
 }
-update(gradle, build)
+// The second build changes packaging only; the regular APK remains the default.
+build = build.replace(/\n    packaging\.jniLibs\.useLegacyPackaging = true/g,'')
 const props = join(root,'gradle.properties')
 if (win && !read(props).includes('android.overridePathCheck=true')) {
   update(props, read(props)+'\nandroid.overridePathCheck=true\n')
@@ -33,19 +34,29 @@ copyFileSync('src-tauri/PickerPlugin.kt', join(root,'app/src/main/java/PickerPlu
 cpSync('src-tauri/icons/android', res, {recursive:true})
 const icon = join(res,'mipmap-anydpi-v26/ic_launcher.xml')
 copyFileSync(icon, join(res,'mipmap-anydpi-v26/ic_launcher_round.xml'))
-tauri('build','--apk','--target','aarch64','--ci')
 
 const apk = join(root,'app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk')
 const version = JSON.parse(read('package.json')).version
 mkdirSync('release',{recursive:true})
-const output = 'release/不背安规-'+version+'-android-arm64.apk'
+const output = 'release/不背安规-'+version+'-android-arm64'
 const key = '.tools/android/debug.keystore'
 mkdirSync('.tools/android',{recursive:true})
 if (!existsSync(key)) run('keytool','-genkeypair','-keystore',key,'-storepass','android',
   '-alias','androiddebugkey','-keypass','android','-keyalg','RSA','-keysize','2048',
   '-validity','10000','-dname','CN=Android Debug,O=Android,C=US')
 const sign = (...args) => run('java','-jar',join(env.ANDROID_HOME,'build-tools/36.0.0/lib/apksigner.jar'),...args)
-sign('sign','--ks',key,'--ks-key-alias','androiddebugkey','--ks-pass','pass:android',
-  '--v1-signing-enabled','false','--v4-signing-enabled','false','--out',output,apk)
-sign('verify','--verbose',output)
-console.log(output)
+function pack(file) {
+  tauri('build','--apk','--target','aarch64','--ci')
+  sign('sign','--ks',key,'--ks-key-alias','androiddebugkey','--ks-pass','pass:android',
+    '--v1-signing-enabled','false','--v4-signing-enabled','false','--out',file,apk)
+  sign('verify','--verbose',file)
+  console.log(file)
+}
+update(gradle, build)
+pack(output+'.apk')
+if (env.BUBEI_COMPARE_APK === '1') {
+  try {
+    update(gradle, build.replace('android {','android {\n    packaging.jniLibs.useLegacyPackaging = true'))
+    pack(output+'-compressed.apk')
+  } finally { update(gradle, build) }
+}

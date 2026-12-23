@@ -274,16 +274,18 @@ fn xls(bytes: &[u8], notice: &mut &'static str) -> Result<Vec<Table>> {
         };
         budget -= area(last as usize, col as usize + 1, budget)?;
         let (top, left) = range.start().ok_or(INVALID)?;
-        let mut rows = vec![Vec::new(); top as usize];
+        let mut rows = Vec::with_capacity(last as usize + 1);
+        rows.resize_with(top as usize, Vec::new);
         for values in range.rows() {
-            let mut row = Vec::new();
+            let mut row = Vec::with_capacity(values.iter().rposition(|v| !matches!(v, Data::Empty))
+                .map_or(0, |i| left as usize + i + 1));
             for (i, value) in values.iter().enumerate() {
                 if matches!(value, Data::Empty) { continue; }
                 // XLS exposes typed values but not the original numeric format mask.
                 if matches!(value, Data::Int(_) | Data::Float(_) | Data::DateTime(_)) {
                     *notice = CHECK_FORMAT;
                 }
-                if row.len() < left as usize + i { row.resize_with(left as usize + i, String::new); }
+                row.resize_with(left as usize + i, String::new);
                 row.push(display(value, "", notice));
             }
             rows.push(row);

@@ -17,13 +17,13 @@ pub(super) fn kind_of(value: &str) -> &str {
     }
 }
 
-fn token(s: &str) -> String {
-    norm(s).trim_end_matches(['。','.']).trim_start_matches(['【','(','['])
-        .trim_end_matches(['】',')',']']).to_owned()
+fn token(normalized: &str) -> &str {
+    normalized.trim_end_matches(['。','.']).trim_start_matches(['【','(','['])
+        .trim_end_matches(['】',')',']'])
 }
 
 fn truth(s: &str) -> Option<bool> {
-    match token(s).as_str() {
+    match token(&norm(s)) {
         "对" | "正确" | "是" | "TRUE" | "T" | "√" | "✔" | "✓" => Some(true),
         "错" | "错误" | "否" | "FALSE" | "F" | "×" | "✗" | "✘" | "X" => Some(false),
         _ => None,
@@ -63,7 +63,7 @@ fn resolve(original: &str, kind: &str, choices: &[String]) -> Result<Vec<usize>,
     }
     let mut matched = choices.iter().enumerate()
         .filter_map(|(i, s)| equivalent(s, original).then_some(i));
-    if let Some(key) = letters(&token(original)) {
+    if let Some(key) = letters(token(&norm(original))) {
         if key.len() > 1 && kind != MULTI {
             if let Some(i) = matched.next() {
                 let possible_multi = kind.is_empty() && key.len() <= choices.len()
@@ -122,7 +122,8 @@ fn solve(d: &Draft, raw: &str) -> Result<(&'static str, i64), String> {
 }
 
 pub(super) fn check(mut d: Draft, other: &[&str], mut issue: String) -> Entry {
-    d.kind = kind_of(&d.kind).to_owned();
+    let kind = kind_of(&d.kind);
+    if kind != d.kind { d.kind = kind.into(); }
     for c in d.choices.iter_mut().chain([&mut d.stem, &mut d.explanation]) {
         if c.trim().len() != c.len() { *c = c.trim().to_owned(); }
     }
@@ -148,7 +149,7 @@ pub(super) fn check(mut d: Draft, other: &[&str], mut issue: String) -> Entry {
             match result {
                 Err(err) => issue = err,
                 Ok((kind, value)) => {
-                    d.kind = kind.into();
+                    if d.kind != kind { d.kind = kind.into(); }
                     key = Some(value);
                     if d.choices.iter().enumerate().any(|(i,c)| d.choices[..i].iter().any(|s| equivalent(s,c))) {
                         warning = "选项文字重复，按原答案字母保留";

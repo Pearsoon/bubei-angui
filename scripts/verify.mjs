@@ -79,6 +79,24 @@ for (const target of local ? ['windows','android'] : [mode]) {
     const lib = Buffer.from(apk['lib/arm64-v8a/libbubei_angui_lib.so'])
     bytes.SO = lib.length
     assert(!lib.includes('window_scale') && !lib.includes('save_template'), 'APK 包含桌面命令')
+    if (process.env.BUBEI_COMPARE_APK === '1') {
+      const name = 'lib/arm64-v8a/libbubei_angui_lib.so'
+      const compressed = unzipSync(artifact(config.productName + '-' + version + '-android-arm64-compressed.apk', 'APK压缩'), {
+        filter(entry) {
+          if (entry.name === name) bytes['SO压缩'] = entry.size
+          return true
+        }
+      })
+      const config2 = manifest(compressed['AndroidManifest.xml'])
+      assert.deepEqual(config2.permissions, privacy.permissions)
+      assert.equal(privacy.app.extractNativeLibs, false)
+      assert.notEqual(config2.app.extractNativeLibs, false)
+      assert.deepEqual(config2.app, {...privacy.app,extractNativeLibs:config2.app.extractNativeLibs})
+      assert(bytes['SO压缩'] < bytes.SO && lib.equals(compressed[name]), '原生库未压缩或两次编译结果不一致')
+      assert.deepEqual(Object.keys(compressed).sort(), names.sort())
+      for (const entry of names.filter(n=>n.endsWith('.dex')))
+        assert(Buffer.from(apk[entry]).equals(compressed[entry]), 'DEX 不一致')
+    }
   }
   if (!local) Object.assign(bytes,frontend(desktop))
   await report(target,dir,bytes,privacy,local)

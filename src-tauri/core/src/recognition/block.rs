@@ -102,13 +102,18 @@ pub(super) fn parse(mut d: Draft, mut problem: &str) -> Entry {
         }
     }
     if d.explanation.is_empty() { d.explanation = explanation.into(); }
-    let external = std::mem::take(&mut d.answer);
     let mut answer = "";
     if let Some((pos,value)) = label(text, false) {
         answer = value.trim();
         text = &text[..pos];
     }
     if answer.is_empty() { answer = from_note; }
+    // A plain stem with separate option columns already owns the exact text.
+    if !d.choices.is_empty() && text.len() == body.len() && !text.contains(['(', '（']) {
+        d.stem = body;
+        return check(d, &[], problem.into());
+    }
+    let mut external = std::mem::take(&mut d.answer);
     let mut embedded = "";
     let replaced;
     if let Some((before,key,after)) = inline(text) {
@@ -124,7 +129,8 @@ pub(super) fn parse(mut d: Draft, mut problem: &str) -> Entry {
             text = &replaced;
         }
     }
-    d.answer = [answer, embedded, &external].into_iter().find(|s| !s.is_empty()).unwrap_or("").into();
+    let primary = if answer.is_empty() { embedded } else { answer };
+    d.answer = if primary.is_empty() { std::mem::take(&mut external) } else { primary.into() };
     if d.choices.is_empty() {
         let (stem, choices, issue) = split(text);
         d.choices = choices;

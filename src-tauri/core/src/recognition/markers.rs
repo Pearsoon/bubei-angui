@@ -82,5 +82,5 @@ pub(super) fn split(text: &str) -> (&str, Vec<String>, &'static str) {
         else if parts.iter().enumerate().any(|(i,p)| i != p.index) { "选项标号不连续，请核对" }
         else if parts.iter().any(|p| p.text.is_empty()) { "选项内容为空，请核对" }
         else { "" };
-    (&text[..first.start], parts.iter().map(|p| p.text.to_owned()).collect(), issue)
+    (&text[..first.start], parts.into_iter().map(|p| p.text.to_owned()).collect(), issue)
 }

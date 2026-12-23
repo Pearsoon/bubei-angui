@@ -73,7 +73,8 @@ fn extract(lines: &mut Vec<&str>) -> Keys {
         let Some(name) = ["参考答案","答案汇总","答案表","标准答案","答案"].into_iter().find(|n| line.starts_with(*n)) else { continue };
         let head = line[name.len()..].trim_start_matches(['】',']']).trim_start().trim_start_matches([':', '：']).trim();
         if !head.is_empty() && !head.starts_with(|c| width(c).is_ascii_digit()) { break; }
-        let tail = format!("{head} {}", lines[i+1..].join(" "));
+        let mut tail = head.to_owned();
+        for line in &lines[i+1..] { tail.push_str(line); }
         if let Some(keys) = parse_keys(&tail, name.contains(['汇','表'])) {
             if !keys.is_empty() { lines.truncate(i); }
             return keys;
