@@ -123,6 +123,12 @@ fn header_score(has: impl Fn(&str) -> bool) -> u8 {
     5 + 3 * u8::from(has("答案")) + 2 * u8::from(options)
 }
 
+// With a manual start row, the preceding row can be a question, not a header.
+fn data_rows(rows: &[Vec<String>], header: i32) -> impl Iterator<Item = (usize, &Vec<String>)> {
+    let heading = rows.get(header as usize).filter(|r| r.iter().any(|s| column(s) == "题干"));
+    rows.iter().enumerate().skip((header + 1) as usize).filter(move |(_, row)| Some(*row) != heading)
+}
+
 // Rank sheets by populated fields, not by unused headings in a template.
 pub(crate) fn profile_at(rows: &[Vec<String>], at: Option<i32>) -> Header {
     let mut header = match at {
@@ -133,10 +139,7 @@ pub(crate) fn profile_at(rows: &[Vec<String>], at: Option<i32>) -> Header {
         },
     };
     let mut samples: Vec<Vec<usize>> = Vec::new();
-    for (r, row) in rows.iter().enumerate().skip((header.row + 1) as usize) {
-        if header.row >= 0 && row == &rows[header.row as usize] {
-            continue;
-        }
+    for (r, row) in data_rows(rows, header.row) {
         if samples.len() < row.len() {
             samples.resize_with(row.len(), Vec::new);
         }
@@ -216,6 +219,14 @@ mod tests {
         assert_eq!(samples[2], [2, 3]);
         assert!(samples[4].is_empty());
         assert_eq!(samples[5], [2]);
+    }
+
+    #[test]
+    fn manual_start_keeps_a_repeated_question() {
+        let rows = vec![vec!["甲".into(), "对".into()]; 2];
+        assert_eq!(profile_at(&rows, Some(0)).samples[0], [1]);
+        let entries = recognize_table("测试", &rows, 0, &["题干".into(), "答案".into()]).unwrap();
+        assert_eq!(entries[0].key, Some(0));
     }
 
     #[test]

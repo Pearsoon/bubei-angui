@@ -14,10 +14,9 @@ pub fn recognize_table(name: &str, rows: &[Vec<String>], header: i32, columns: &
         return Err("请检查题干、选项与答案列");
     }
     let mut out = Vec::new();
-    for (i,row) in rows.iter().enumerate().skip((header+1) as usize) {
+    for (i,row) in super::data_rows(rows, header) {
         if !row.iter().zip(columns).any(|(v,c)| !v.is_empty() && !c.is_empty()) { continue; }
         let cell = |n: usize| row.get(n).map_or("", String::as_str);
-        if rows.get(header as usize) == Some(row) { continue; }
         if cell(answer).len() >= 3 && column(cell(answer)) == "答案" && column(cell(stem)) == "题干"
             && columns.iter().enumerate().all(|(j, field)| field.is_empty() || column(cell(j)) == field.as_str())
         { continue; }
