@@ -5,9 +5,9 @@ import { questionKinds, type Kind } from './question'
 import { scale } from './appState'
 import type { Card } from './study'
 
-const props = defineProps<{ card: Card, states: Uint8Array }>()
-defineEmits<{ jump: [position: number], close: [] }>()
-const kind = ref<Kind | ''>('')
+const props = defineProps<{ card: Card, states: Uint8Array, selectedKind: Kind | '' }>()
+defineEmits<{ close: [kind: Kind | '', position?: number] }>()
+const kind = ref(props.selectedKind)
 const active = ref('全部')
 const statuses = ['未答', '答对', '答错']
 const status = (number: number) => statuses[props.states[number - 1] & 3]
@@ -105,7 +105,7 @@ onUnmounted(() => window.removeEventListener('resize', resize))
 </script>
 
 <template>
-  <AppDialog class="answer-sheet" heading="答题卡" dismiss-on-backdrop @close="$emit('close')">
+  <AppDialog class="answer-sheet" heading="答题卡" dismiss-on-backdrop @close="$emit('close', kind)">
     <template #actions>
       <section v-if="sections.length > 1" class="kinds" aria-label="筛选题型">
         <button aria-label="全部题型" :aria-pressed="!kind" @click="kind = ''">全部</button>
@@ -138,7 +138,7 @@ onUnmounted(() => window.removeEventListener('resize', resize))
           <button v-for="number in group.buttons" :key="number" :data-status="status(number)" :class="{ long: number >= 10000 }"
             :aria-label="'第' + number + '题，' + group.name + '，' + status(number)"
             :aria-current="number === card.position ? 'step' : undefined"
-            @click="$emit('jump', number)">{{ number }}</button>
+            @click="$emit('close', kind, number)">{{ number }}</button>
         </section>
       </section>
       <p v-if="!visible.length" role="status">

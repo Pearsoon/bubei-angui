@@ -7,12 +7,12 @@ import AnswerSheet from './AnswerSheet.vue'
 import StudyNumbers from './StudyNumbers.vue'
 import { answerLetters, includesChoice, labels } from './question'
 import { autoNext, autoNextDelay, error } from './appState'
-import { modes, type Action, type Card, type Mode } from './study'
+import { kindProgress, modes, type Action, type Card, type Mode } from './study'
 
 const bank = Number(useRoute().params.bank)
 const mode = useRoute().params.mode as Mode
 const card = shallowRef<Card | null>(null)
-const finished = shallowRef<Card>()
+const finished = shallowRef<Pick<Card, 'total' | 'correct'>>()
 const busy = ref(false)
 const message = ref('')
 const choiceText = computed(() => card.value?.choices)
@@ -21,6 +21,14 @@ const multi = computed(()=>card.value?.kind === '多选题')
 const selected = ref(0)
 const drafts = new Map<number, number>()
 const sheet = shallowRef<Uint8Array>()
+type Filter = { kind: Card['kind'], states: Uint8Array }
+const filter = shallowRef<Filter | null>(null)
+const progress = computed(() => {
+  const c = card.value
+  if (!c) return
+  const f = filter.value
+  return f ? kindProgress(f.states, f.kind, c.position) : { ...c, previous: c.position - 1 }
+})
 const favoriteWrite = shallowRef<Promise<void>>()
 function toggleFavorite() {
   const current = card.value
@@ -69,50 +77,64 @@ async function showSheet() {
   } catch { error.value = '答题卡读取失败，请重试' }
   finally { busy.value = false }
 }
-function jump(position: number) {
+function closeSheet(kind: Card['kind'] | '', position?: number) {
+  if (!sheet.value || !card.value) return
+  const states = sheet.value
   sheet.value = undefined
-  if (card.value && position !== card.value.position) {
-    send({type:'jump', id:card.value.id, position})
-  }
+  const next = kind ? { kind, states } : null
+  if (kind && card.value.kind !== kind) position ??= kindProgress(states, kind, card.value.position).start
+  if (!position || position === card.value.position) filter.value = next
+  else send({type:'jump', id:card.value.id, position}, next)
 }
 function advance() {
   const c = card.value
-  if (!c || c.choice === null) return
-  if (c.pending === null) send({type:'finish', id:c.id})
-  else jump(c.pending)
+  const p = progress.value
+  if (!c || !p || c.choice === null || busy.value) return
+  if (p.pending !== null) send({type:'jump', id:c.id, position:p.pending})
+  else if (c.pending === null) send({type:'finish', id:c.id})
+  else {
+    // Other kinds are still pending. Keep the SQLite round resumable.
+    stopAutoNext()
+    finished.value = p
+    message.value = '本轮练习已完成'
+  }
 }
-function send(action: Action) {
+function send(action: Action, nextFilter = filter.value) {
   if (busy.value) return
-  operation = perform(action)
+  operation = perform(action, nextFilter)
 }
-async function perform(action: Action) {
+async function perform(action: Action, nextFilter: Filter | null) {
   stopAutoNext()
   busy.value = true
   try {
     // SQLite only accepts a bookmark for the active question. Commit it before moving.
     if (favoriteWrite.value) await favoriteWrite.value
     const previous = card.value
+    const previousProgress = progress.value
     if (action.type === 'answer') {
       if (!previous || previous.id !== action.id) return
       const result = await invoke<Omit<Card, 'stem' | 'choices'>>('practice', { bank, mode, action })
+      if (filter.value) filter.value.states[previous.position - 1] |= result.answer === action.choice ? 1 : 2
       card.value = { ...previous, ...result }
     } else {
       card.value = await invoke<Card | null>('practice', { bank, mode, action })
     }
     if (action.type === 'answer' && card.value) {
       drafts.delete(action.id)
+      const pending = progress.value?.pending
       if (autoNext.value && !document.hidden && body.value && card.value.answer === action.choice &&
-          card.value.pending !== null && card.value.pending > card.value.position) {
+          pending && pending > card.value.position) {
         nextTimer = window.setTimeout(advance, autoNextDelay.value * 1000)
       }
     }
     if (action.type === 'jump' && card.value && previous) {
+      filter.value = nextFilter
       if (previous.choice === null && selected.value) drafts.set(previous.id, selected.value)
       else drafts.delete(previous.id)
       selected.value = drafts.get(card.value.id) ?? 0
       if (body.value) body.value.scrollTop = 0
     }
-    if (action.type === 'finish' && previous) finished.value = previous
+    if (action.type === 'finish') finished.value = previousProgress
     if (!card.value) message.value = action.type === 'finish' ? '本轮练习已完成' :
       mode === 'wrong' ? '暂无错题' : mode === 'favorites' ? '还没有收藏题目' : '题库不存在或已被删除'
   } catch {
@@ -130,17 +152,17 @@ onMounted(() => {
   <header class="bar">
     <RouterLink to="/" replace aria-label="返回首页"><ChevronLeft /></RouterLink>
     {{modes[mode]}}
-    <button v-if="card" :class="{saved:card.favorite}" :aria-disabled="busy || !!favoriteWrite" :aria-pressed="card.favorite"
+    <button v-if="card && !finished" :class="{saved:card.favorite}" :aria-disabled="busy || !!favoriteWrite" :aria-pressed="card.favorite"
       aria-label="收藏题目" @click="toggleFavorite"><Bookmark /></button>
     <span v-else />
   </header>
-  <template v-if="card">
+  <template v-if="card && progress && !finished">
     <div class="question-status">
       <div class="question-meta"><small>{{card.kind}}</small>
-        <span>{{card.position}} / {{card.total}}</span>
+        <span>{{progress.position}} / {{progress.total}}</span>
         <button class="textlink" :aria-disabled="busy" aria-haspopup="dialog" @click="showSheet"><LayoutGrid/>答题卡</button>
       </div>
-      <progress :value="card.answered" :max="card.total" aria-label="本轮已答" />
+      <progress :value="progress.answered" :max="progress.total" aria-label="本轮已答" />
     </div>
     <main ref="body" class="question">
       <h1>{{card.stem}}</h1>
@@ -164,15 +186,15 @@ onMounted(() => {
       </aside>
     </main>
     <footer>
-      <button v-if="card.total > 1" :disabled="card.position === 1" :aria-disabled="busy || card.position === 1"
-        @click="jump(card.position - 1)"><ChevronLeft/>上一题</button>
+      <button v-if="progress.total > 1" :disabled="!progress.previous" :aria-disabled="busy || !progress.previous"
+        @click="send({type:'jump', id:card.id, position:progress.previous})"><ChevronLeft/>上一题</button>
       <button v-if="multi && card.choice === null" class="primary" :disabled="!selected" :aria-busy="busy"
         @click="send({type:'answer',id:card.id,choice:selected})">提交答案</button>
       <button v-else class="primary" :disabled="card.choice === null" :aria-busy="busy" @click="advance">
-        {{card.pending === null ? '完成练习' : card.choice !== null && card.pending !== card.position + 1 ? '继续未答' : '下一题'}}<ArrowRight/>
+        {{progress.pending === null ? '完成练习' : card.choice !== null && (filter ? progress.pending <= card.position : progress.pending !== card.position + 1) ? '继续未答' : '下一题'}}<ArrowRight/>
       </button>
     </footer>
-    <AnswerSheet v-if="sheet" :card="card" :states="sheet" @jump="jump" @close="sheet = undefined" />
+    <AnswerSheet v-if="sheet" :card="card" :states="sheet" :selected-kind="filter?.kind ?? ''" @close="closeSheet" />
   </template>
   <main v-else class="empty">
     <img :src="finished ? '/correct.svg' : '/focus.svg'" alt="">
