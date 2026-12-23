@@ -21,6 +21,7 @@ export default defineConfig(({ mode }) => {
       fs: { deny: ['.env', '.env.*', '*.{crt,pem,keystore,jks}', '**/.git/**', '**/.tools/**', '**/{backups,release,design}/**', '**/*.sqlite*'] }
     },
     build: {
+      modulePreload: { polyfill: false },
       outDir: android ? 'dist/android' : 'dist/desktop',
       target: ['es2020', 'chrome100']
     }

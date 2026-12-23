@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, copyFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, copyFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
@@ -31,7 +31,12 @@ if (win && !read(props).includes('android.overridePathCheck=true')) {
 const res = join(root,'app/src/main/res')
 cpSync('src-tauri/android', join(root,'app/src/release'), {recursive:true})
 copyFileSync('src-tauri/PickerPlugin.kt', join(root,'app/src/main/java/PickerPlugin.kt'))
-cpSync('src-tauri/icons/android', res, {recursive:true})
+// API 26+ uses the adaptive icon. Tauri init also emits legacy density bitmaps.
+for (const density of ['mdpi','hdpi','xhdpi','xxhdpi','xxxhdpi']) {
+  for (const name of ['ic_launcher','ic_launcher_round','ic_launcher_foreground'])
+    rmSync(join(res,'mipmap-'+density,name+'.png'), {force:true})
+}
+cpSync('src-tauri/icons/android', res, {recursive:true, filter: path => !path.endsWith('.png')})
 const icon = join(res,'mipmap-anydpi-v26/ic_launcher.xml')
 copyFileSync(icon, join(res,'mipmap-anydpi-v26/ic_launcher_round.xml'))
 
