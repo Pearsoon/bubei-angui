@@ -10,11 +10,12 @@ import { autoNext, autoNextDelay, error, modes, type Action, type Card, type Mod
 
 const bank = Number(useRoute().params.bank)
 const mode = useRoute().params.mode as Mode
-const card = ref<Card | null>(null)
-const finished = ref<Card>()
+const card = shallowRef<Card | null>(null)
+const finished = shallowRef<Card>()
 const busy = ref(false)
 const message = ref('')
-const choices = computed<string[]>(() => card.value ? JSON.parse(card.value.choices) : [])
+const choiceText = computed(() => card.value?.choices)
+const choices = computed<string[]>(() => choiceText.value ? JSON.parse(choiceText.value) : [])
 const multi = computed(()=>card.value?.kind === '多选题')
 const selected = ref(0)
 const drafts = new Map<number, number>()
@@ -23,10 +24,11 @@ const favoriteWrite = shallowRef<Promise<void>>()
 function toggleFavorite() {
   const current = card.value
   if (!current || busy.value || favoriteWrite.value) return
-  current.favorite = !current.favorite
-  favoriteWrite.value = invoke<void>('set_favorite', { bank, mode, id: current.id, favorite: current.favorite })
+  const favorite = !current.favorite
+  card.value = { ...current, favorite }
+  favoriteWrite.value = invoke<void>('set_favorite', { bank, mode, id: current.id, favorite })
     .catch(() => {
-      current.favorite = !current.favorite
+      card.value = current
       error.value = '收藏状态未保存，请重试'
     })
     .finally(() => { favoriteWrite.value = undefined })
@@ -92,7 +94,7 @@ async function perform(action: Action) {
     if (action.type === 'answer') {
       if (!previous || previous.id !== action.id) return
       const result = await invoke<Omit<Card, 'stem' | 'choices'>>('practice', { bank, mode, action })
-      Object.assign(previous, result)
+      card.value = { ...previous, ...result }
     } else {
       card.value = await invoke<Card | null>('practice', { bank, mode, action })
     }

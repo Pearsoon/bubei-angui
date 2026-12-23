@@ -5,7 +5,7 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
     db.pragma_update(None, "foreign_keys", true)?;
     let tx = db.transaction()?;
     let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?;
-    if !(0..=4).contains(&version) {
+    if !(0..=5).contains(&version) {
         return Err(InvalidQuery);
     }
     if version == 0 {
@@ -19,6 +19,9 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
     }
     if version < 4 {
         tx.execute_batch(include_str!("v4.sql"))?;
+    }
+    if version < 5 {
+        tx.execute_batch(include_str!("v5.sql"))?;
     }
     tx.commit()
 }
@@ -68,10 +71,18 @@ pub fn set_favorite(db: &Connection, bank: i64, mode: &str, id: i64, favorite: b
 // One byte per position: questionKinds index << 2 | (0 pending, 1 right, 2 wrong).
 pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<u8>> {
     let mut stmt = db.prepare_cached(
-        "SELECT CASE q.kind WHEN '单选题' THEN 0 WHEN '多选题' THEN 4 WHEN '判断题' THEN 8 END
-              + CASE WHEN r.choice IS NULL THEN 0 WHEN r.choice=q.answer THEN 1 ELSE 2 END
-         FROM rounds r JOIN questions q ON r.question=q.id
-         WHERE r.bank=?1 AND r.mode=?2 ORDER BY r.position",
+        "SELECT CASE kind WHEN '单选题' THEN 0 WHEN '多选题' THEN 4 WHEN '判断题' THEN 8 END
+              + CASE WHEN choice IS NULL THEN 0 WHEN choice=answer THEN 1 ELSE 2 END
+         FROM (
+             SELECT q.kind,q.answer,r.choice,q.id AS ordinal
+             FROM round_progress s JOIN questions q ON q.bank=s.bank
+             LEFT JOIN rounds r ON r.bank=s.bank AND r.mode=s.mode AND r.position=q.id-s.first_id+1
+             WHERE s.bank=?1 AND s.mode=?2 AND s.first_id IS NOT NULL
+             UNION ALL
+             SELECT q.kind,q.answer,r.choice,r.position
+             FROM round_progress s JOIN rounds r USING(bank,mode) JOIN questions q ON r.question=q.id
+             WHERE s.bank=?1 AND s.mode=?2 AND s.first_id IS NULL
+         ) ORDER BY ordinal",
     )?;
     let rows = stmt.query_map(params![bank, mode], |r| r.get(0))?;
     rows.collect()
@@ -109,22 +120,13 @@ impl Sheet {
 }
 
 fn current(db: &Connection, bank: i64, mode: &str, include_text: bool) -> Result<Card> {
-    // Seek forward first. Only look behind the cursor when there are gaps.
-    db.prepare_cached(
+    let mut card = db.prepare_cached(
         "SELECT q.id,r.position,s.total,
                 CASE WHEN ?3 THEN q.stem END,CASE WHEN ?3 THEN q.choices END,q.favorite,r.choice,
                 CASE WHEN r.choice IS NOT NULL THEN q.answer END,
                 CASE WHEN r.choice IS NOT NULL THEN q.explanation END,
                 CASE WHEN s.answered=s.total THEN s.correct END,
-                q.kind,s.answered,
-                CASE WHEN s.answered=s.total THEN NULL
-                     WHEN r.choice IS NULL AND s.answered+1=s.total THEN r.position
-                     ELSE coalesce((
-                    SELECT min(position) FROM rounds
-                    WHERE mode=?1 AND bank=?2 AND position>r.position AND choice IS NULL
-                ), (
-                    SELECT min(position) FROM rounds WHERE mode=?1 AND bank=?2 AND choice IS NULL
-                )) END
+                q.kind,s.answered
          FROM rounds r JOIN questions q ON q.id=r.question
          JOIN round_progress s ON s.bank=r.bank AND s.mode=r.mode
          WHERE r.mode=?1 AND r.bank=?2 AND r.active=1",
@@ -144,10 +146,29 @@ fn current(db: &Connection, bank: i64, mode: &str, include_text: bool) -> Result
                 correct: r.get(9)?,
                 kind: r.get(10)?,
                 answered: r.get(11)?,
-                pending: r.get(12)?,
+                pending: None,
             })
         },
-    )
+    )?;
+    if card.answered < card.total {
+        let mut pos = card.position + 1;
+        // Only scan the consecutive answered run. A missing row is also unanswered.
+        let mut stmt = db.prepare_cached(
+            "SELECT position,choice IS NOT NULL FROM rounds
+             WHERE bank=?1 AND mode=?2 AND position>=?3 ORDER BY position",
+        )?;
+        for _ in 0..2 {
+            if pos > card.total { pos = 1; }
+            let mut rows = stmt.query(params![bank, mode, pos])?;
+            while let Some(row) = rows.next()? {
+                if row.get::<_, i64>(0)? != pos || !row.get::<_, bool>(1)? { break; }
+                pos += 1;
+            }
+            if pos <= card.total { break; }
+        }
+        card.pending = Some(pos);
+    }
+    Ok(card)
 }
 
 fn clear_round(tx: &Transaction<'_>, bank: i64, mode: &str) -> Result<()> {
@@ -173,6 +194,25 @@ fn open_round(tx: &Transaction<'_>, bank: i64, mode: &str) -> Result<bool> {
         return Ok(true);
     }
     clear_round(tx, bank, mode)?;
+    // Imported banks are immutable and normally occupy one contiguous id range.
+    // Keep the original snapshot path for older banks with gaps.
+    if mode == "ordered" && tx.execute(
+        "INSERT INTO round_progress(bank,mode,total,first_id)
+         SELECT bank,?2,total,lo FROM (
+           SELECT bank,total,
+             (SELECT min(id) FROM questions WHERE bank=?1) lo,
+             (SELECT max(id) FROM questions WHERE bank=?1) hi
+           FROM bank_stats WHERE bank=?1
+         ) WHERE hi-lo+1=total",
+        params![bank, mode],
+    )? == 1 {
+        tx.execute(
+            "INSERT INTO rounds(bank,mode,position,question,active)
+             SELECT bank,mode,1,first_id,1 FROM round_progress WHERE bank=?1 AND mode=?2",
+            params![bank, mode],
+        )?;
+        return Ok(true);
+    }
     let total = tx.execute(
         &format!(
             "INSERT INTO rounds(bank,mode,position,question,active)
@@ -228,7 +268,11 @@ fn jump(tx: &Transaction<'_>, bank: i64, mode: &str, id: i64, position: i64) -> 
     let moved = tx.prepare_cached(
         "UPDATE rounds SET active=1 WHERE bank=?1 AND mode=?2 AND position=?3",
     )?.execute(params![bank, mode, position])?;
-    if moved != 1 {
+    if moved == 0 && tx.prepare_cached(
+        "INSERT INTO rounds(bank,mode,position,question,active)
+         SELECT bank,mode,?3,first_id+(?3-1),1 FROM round_progress
+         WHERE bank=?1 AND mode=?2 AND first_id IS NOT NULL AND ?3 BETWEEN 1 AND total",
+    )?.execute(params![bank, mode, position])? != 1 {
         return Err(InvalidQuery);
     }
     Ok(())

@@ -13,6 +13,33 @@ fn sample() -> Question {
 }
 
 #[test]
+fn ordered_only_stores_visited_positions_and_handles_id_gaps() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    migrate(&mut db)?;
+    import(&mut db, "其他", &[sample()])?;
+    import(&mut db, "连续", &[sample(), sample(), sample(), sample()])?;
+    let mode = "ordered";
+    let first = act(&mut db, 2, mode, Open)?.unwrap();
+    assert_eq!((first.id, first.total), (2, 4));
+    assert_eq!(db.query_row("SELECT count(*) FROM rounds", [], |r| r.get::<_, i64>(0))?, 1);
+    let id = first.id;
+    assert!(act(&mut db, 2, mode, Jump { id, position: 0 }).is_err());
+    let last = act(&mut db, 2, mode, Jump { id, position: 4 })?.unwrap();
+    assert_eq!(last.id, 5);
+    let last = act(&mut db, 2, mode, Answer { id: 5, choice: 1 })?.unwrap();
+    assert_eq!(last.pending, Some(1));
+    assert_eq!(answer_sheet(&db, 2, mode)?, [0, 0, 0, 1]);
+    assert_eq!(db.query_row("SELECT count(*) FROM rounds", [], |r| r.get::<_, i64>(0))?, 2);
+    assert_eq!(act(&mut db, 2, mode, Open)?.unwrap().position, 4);
+    import(&mut db, "不连续", &[sample(), sample()])?;
+    db.execute("UPDATE questions SET id=99 WHERE id=7", [])?;
+    let id = act(&mut db, 3, mode, Open)?.unwrap().id;
+    assert_eq!(act(&mut db, 3, mode, Jump { id, position: 2 })?.unwrap().id, 99);
+    assert_eq!(answer_sheet(&db, 3, mode)?, [0, 0]);
+    Ok(())
+}
+
+#[test]
 fn sheet_tracks_committed_answers_and_resets_between_rounds() -> Result<()> {
     let mut store = crate::Store::open(":memory:")?;
     let judge = Question { kind: "判断题".into(), ..sample() };

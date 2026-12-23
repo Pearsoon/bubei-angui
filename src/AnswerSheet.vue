@@ -54,8 +54,11 @@ const layout = computed(() => {
   let top = 0, current = -1
   for (const section of sections.value) {
     if (kind.value && section.name !== kind.value) continue
-    const matches = active.value === '全部' ? section.items :
-      section.items.filter(number => status(number) === active.value)
+    const filter = active.value
+    const bytes = props.states
+    const wanted = statuses.indexOf(filter)
+    const matches = wanted < 0 ? section.items :
+      section.items.filter(number => (bytes[number - 1] & 3) === wanted)
     if (!matches.length) continue
     if (groups.length) top += gapRem
     if (grouped.value) top += headingRem
