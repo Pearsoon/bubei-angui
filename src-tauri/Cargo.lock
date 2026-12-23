@@ -174,16 +174,24 @@ dependencies = [
 name = "bubei-angui"
 version = "0.3.1"
 dependencies = [
+ "bubei-core",
+ "log",
+ "rfd",
+ "serde",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
+name = "bubei-core"
+version = "0.1.0"
+dependencies = [
  "calamine",
  "cfb 0.17.0",
  "encoding_rs",
- "log",
- "rfd",
  "rusqlite",
  "serde",
  "serde_json",
- "tauri",
- "tauri-build",
  "zip",
 ]
 

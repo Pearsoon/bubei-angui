@@ -8,7 +8,7 @@ const TOO_LARGE: &str = "表格范围过大，请去掉空白行列或拆分工�
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Default)]
-pub struct Source {
+struct Source {
     text: String,
     tables: Vec<Table>,
     notice: &'static str,
@@ -73,7 +73,7 @@ pub fn read(name: &str, reader: impl Read) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-pub fn parse(bytes: &[u8], word: bool) -> Result<Source> {
+fn parse(bytes: &[u8], word: bool) -> Result<Source> {
     if bytes.is_empty() || bytes.len() > LIMIT {
         return Err(INVALID);
     }
@@ -305,14 +305,14 @@ mod tests {
         assert_eq!(read("a.xls", &[][..]), Err("文件为空"));
         assert!(read("a.txt", std::io::repeat(1)).is_err());
         assert_eq!(read("a.txt", &b"abc"[..]).unwrap(), b"\x05\0\0\0a.txt\0abc");
-        let packet = read("a.XLSX", &include_bytes!("../template.xlsx")[..]).unwrap();
+        let packet = read("a.XLSX", &include_bytes!("../../template.xlsx")[..]).unwrap();
         assert_eq!(packet[10], 1);
         assert!(packet.windows(6).any(|s| s == "题干".as_bytes()));
     }
 
     #[test]
     fn empty_template_keeps_header_and_instructions() {
-        let source = parse(include_bytes!("../template.xlsx"), false).unwrap();
+        let source = parse(include_bytes!("../../template.xlsx"), false).unwrap();
         assert_eq!(source.tables.len(), 2);
         assert_eq!(source.tables[0].rows.len(), 1);
         assert_eq!(source.tables[0].rows[0][1], "题干");

@@ -89,6 +89,38 @@ pub struct Question {
     pub explanation: String,
 }
 
+const MAX_QUESTIONS: usize = 10_000;
+
+#[derive(Default)]
+pub struct ImportBatch {
+    title: String,
+    rows: Vec<Question>,
+}
+
+impl ImportBatch {
+    pub fn push(
+        &mut self, title: &str, rows: Vec<Question>, offset: usize, complete: bool,
+    ) -> std::result::Result<Option<Vec<Question>>, &'static str> {
+        if offset == 0 {
+            self.rows.clear();
+            self.title.clear();
+            self.title.push_str(title);
+        }
+        if self.rows.len() != offset || self.title != title || !(1..=1024).contains(&rows.len())
+            || offset + rows.len() > MAX_QUESTIONS
+        {
+            *self = Self::default();
+            return Err("题目数量异常，请拆分后导入");
+        }
+        if offset == 0 {
+            self.rows = rows;
+        } else {
+            self.rows.extend(rows);
+        }
+        Ok(complete.then(|| std::mem::take(&mut self.rows)))
+    }
+}
+
 // Single-choice and true/false use the original zero-based index.
 // Multiple-choice uses a bit set, so order never affects grading.
 pub fn valid_choice(kind: &str, n: usize, value: i64) -> bool {
@@ -105,7 +137,7 @@ pub fn valid_choice(kind: &str, n: usize, value: i64) -> bool {
 
 pub fn import(db: &mut Connection, title: &str, rows: &[Question]) -> Result<()> {
     let title = title.trim();
-    if !(1..=60).contains(&title.chars().count()) || !(1..=10000).contains(&rows.len()) {
+    if !(1..=60).contains(&title.chars().count()) || !(1..=MAX_QUESTIONS).contains(&rows.len()) {
         return Err(rusqlite::Error::InvalidQuery);
     }
     let tx = db.transaction()?;

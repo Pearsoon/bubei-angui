@@ -1,11 +1,8 @@
-mod banks;
 #[cfg(desktop)]
 mod desktop;
-mod office;
 mod picker;
-mod study;
 
-use rusqlite::Connection;
+use bubei_core::{Action, ImportBatch, Preferences, Question, Store};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{InvokeResponseBody, IpcResponse};
 use tauri::{Manager, State};
@@ -25,17 +22,17 @@ async fn pick_source(window: tauri::WebviewWindow) -> DbReply {
         let Some((name, file)) = picker::open(window)? else {
             return Ok(InvokeResponseBody::Raw(Vec::new()));
         };
-        office::read(&name, file).map(InvokeResponseBody::Raw)
+        bubei_core::read_source(&name, file).map(InvokeResponseBody::Raw)
     }))
     .await
 }
 
-struct Database(Arc<Mutex<Connection>>);
+struct Database(Arc<Mutex<Store>>);
 
 impl Database {
     fn run<T: IpcResponse>(
         &self,
-        op: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
+        op: impl FnOnce(&mut Store) -> bubei_core::Result<T> + Send + 'static,
     ) -> impl std::future::Future<Output = DbReply> {
         let connection = Arc::clone(&self.0);
         run_task(Box::new(move || {
@@ -49,18 +46,18 @@ impl Database {
     }
 }
 
-fn db_error(err: rusqlite::Error) -> &'static str {
+fn db_error(err: bubei_core::Error) -> &'static str {
     eprintln!("Database: {err}");
     "无法更新学习记录，请重试"
 }
 
 #[test]
 fn database_tasks_preserve_json_and_release_lock_on_error() {
-    let db = Database(Arc::new(Mutex::new(Connection::open_in_memory().unwrap())));
+    let db = Database(Arc::new(Mutex::new(Store::open(":memory:").unwrap())));
     tauri::async_runtime::block_on(async {
-        assert!(db.run(|conn| conn.execute_batch("invalid")).await.is_err());
-        let reply = db.run(|conn| conn.execute_batch("CREATE TABLE t(id INTEGER)")).await.unwrap();
-        reply.deserialize::<()>().unwrap();
+        assert!(db.run(|store| store.select(99)).await.is_err());
+        let reply = db.run(|store| store.preferences(None)).await.unwrap();
+        assert_eq!(reply.deserialize::<Option<Preferences>>().unwrap(), None);
         let reply = db.run(|_| Ok(vec!["题库", "A\"B"])).await.unwrap();
         assert_eq!(reply.deserialize::<Vec<String>>().unwrap(), ["题库", "A\"B"]);
     });
@@ -68,83 +65,59 @@ fn database_tasks_preserve_json_and_release_lock_on_error() {
 
 #[tauri::command]
 async fn overview(db: State<'_, Database>) -> DbReply {
-    db.run(move |conn| banks::overview(conn)).await
+    db.run(|store| store.overview()).await
 }
 
 #[tauri::command]
-async fn preferences(db: State<'_, Database>, value: Option<(bool, u32, u32)>) -> DbReply {
-    use rusqlite::OptionalExtension;
-    db.run(move |conn| {
-        if let Some((auto_next, delay, scale)) = value {
-            conn.execute(
-                "INSERT OR REPLACE INTO preferences VALUES(1,?1,?2,?3)",
-                rusqlite::params![auto_next, delay, scale],
-            )?;
-            return Ok(value);
-        }
-        conn.query_row(
-            "SELECT auto_next,delay_tenths,scale FROM preferences WHERE singleton=1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        ).optional()
-    }).await
+async fn preferences(db: State<'_, Database>, value: Option<Preferences>) -> DbReply {
+    db.run(move |store| store.preferences(value)).await
 }
 
 #[derive(Default)]
-struct Pending(Mutex<Vec<banks::Question>>);
+struct Pending(Mutex<ImportBatch>);
 
 #[tauri::command]
 async fn import_bank(
     db: State<'_, Database>,
     pending: State<'_, Pending>,
     title: String,
-    rows: Vec<banks::Question>,
+    rows: Vec<Question>,
     offset: usize,
     complete: bool,
 ) -> DbReply {
-    let rows = {
-        let mut batch = pending.0.lock().map_err(|_| "导入失败")?;
-        if offset == 0 {
-            batch.clear();
-        }
-        if batch.len() != offset || rows.is_empty() || rows.len() > 1024 || offset + rows.len() > 10_000 {
-            batch.clear();
-            return Err("题目数量异常，请拆分后导入");
-        }
-        batch.extend(rows);
-        if !complete {
-            return Ok(InvokeResponseBody::Json("null".into()));
-        }
-        std::mem::take(&mut *batch)
+    let ready = pending.0.lock().map_err(|_| "导入失败")?
+        .push(&title, rows, offset, complete)?;
+    let Some(rows) = ready else {
+        return Ok(InvokeResponseBody::Json("null".into()));
     };
-    db.run(move |conn| banks::import(conn, &title, &rows)).await
+    db.run(move |store| store.import(&title, &rows)).await
 }
 
 #[tauri::command]
 async fn bank_titles(db: State<'_, Database>) -> DbReply {
-    db.run(move |conn| banks::titles(conn)).await
+    db.run(|store| store.titles()).await
 }
 
 #[tauri::command]
 async fn select_bank(db: State<'_, Database>, bank: i64) -> DbReply {
-    db.run(move |conn| banks::select(conn, bank)).await
+    db.run(move |store| store.select(bank)).await
 }
 
 #[tauri::command]
 async fn remove_bank(db: State<'_, Database>, bank: i64, title: String) -> DbReply {
-    db.run(move |conn| banks::remove(conn, bank, &title)).await
+    db.run(move |store| store.remove(bank, &title)).await
 }
 
 #[tauri::command]
 async fn set_favorite(
     db: State<'_, Database>, bank: i64, mode: String, id: i64, favorite: bool,
 ) -> DbReply {
-    db.run(move |conn| study::set_favorite(conn, bank, &mode, id, favorite)).await
+    db.run(move |store| store.set_favorite(bank, &mode, id, favorite)).await
 }
 
 #[tauri::command]
 async fn answer_sheet(db: State<'_, Database>, bank: i64, mode: String) -> DbReply {
-    db.run(move |conn| study::answer_sheet(conn, bank, &mode).map(tauri::ipc::Response::new)).await
+    db.run(move |store| store.answer_sheet(bank, &mode).map(tauri::ipc::Response::new)).await
 }
 
 #[tauri::command]
@@ -152,9 +125,9 @@ async fn practice(
     bank: i64,
     db: State<'_, Database>,
     mode: String,
-    action: study::Action,
+    action: Action,
 ) -> DbReply {
-    db.run(move |conn| study::act(conn, bank, &mode, action)).await
+    db.run(move |store| store.practice(bank, &mode, action)).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -173,8 +146,7 @@ pub fn run() {
                 .map(|base| base.join("data"))
                 .unwrap_or(dir);
             std::fs::create_dir_all(&dir)?;
-            let mut db = Connection::open(dir.join("study.sqlite3"))?;
-            study::migrate(&mut db)?;
+            let db = Store::open(dir.join("study.sqlite3"))?;
             app.manage(Database(Arc::new(Mutex::new(db))));
             Ok(())
         })

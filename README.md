@@ -50,7 +50,9 @@
 | `npm test` | 题库解析、答案匹配和选项列回归测试 |
 | `npm run build` | 桌面前端类型检查与构建，输出 dist/desktop |
 | `npm run dev:android` / `npm run build -- --mode android` | 手机页面预览 / 构建，输出 dist/android；网页预览不含原生 SQLite 和文件选择器 |
-| `cargo test --manifest-path src-tauri/Cargo.toml --lib` | 数据库事务、继续练习和复习测试 |
+| `cargo test --manifest-path src-tauri/core/Cargo.toml --lib --locked` | 仅测试离线核心，不需要 Tauri、Node 或 WebView |
+| `cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib --release --locked` | 同时测试核心与 Tauri 接口 |
+| `cargo test --manifest-path src-tauri/core/Cargo.toml --lib --release --locked -- --ignored --nocapture` | 运行离线核心基准测试 |
 | `npm run win` | Windows MSVC 环境一次生成 NSIS 安装包和便携 ZIP，输出到 release |
 | `npm run apk` | 自动初始化、同步小折图标、打包 ARM64 测试版并验证签名，输出到 release |
 
@@ -68,13 +70,17 @@ Windows 任务同时检查题库识别和 SQLite 练习逻辑。发布构建启�
 
 APK 使用测试签名。本地复用 .tools/android/debug.keystore，云端默认每次新建，签名不同不能覆盖安装。要覆盖本地测试版，将该文件的 Base64 内容存到仓库 Actions Secret `ANDROID_TEST_KEYSTORE_BASE64`。不要提交密钥或把测试签名用于商店发布。
 
+## 性能基准
+
+Windows 构建在测试后复用 Release 测试程序，输出 BENCH 行和 Actions 摘要。基准只用 Rust 标准库计时，使用内存数据库和合成题库。每项预热一次、采样 21 次，报告中位数和 P95（微秒）。导入每次新增一万题，累计 22 套；答题与跳题合并计时。另测首页统计、一万题答题卡和随附 Excel 模板解析。结果不包含磁盘写入、界面渲染和跨进程传输，适合在相同机器上多次对照，不设置跨机器硬性耗时门槛。
+
 ## 代码入口
 
 - `src/App.vue`、`src/Home.vue`、`src/Practice.vue`：导航、首页和练习界面。
 - `src/Import.vue`、`src/importer.ts`：文件解析与预览。CSV 与粘贴表格共用 `src/delimited.ts`，以文本保留前导零及多行字段。识别逻辑位于 src/office.ts、src/tables.ts、src/textQuestions.ts 和 src/recognition.ts。
-- `src-tauri/src/banks.rs`：题库管理和统计。
+- `src-tauri/core`：独立 Rust 库，和外壳共用 Cargo.lock。核心入口 `src/lib.rs` 提供 Store 和 read_source；`src/banks.rs` 管理题库、分批导入和统计，`src/office.rs` 负责原生文件读取与 Excel、旧版 Word 解析。
 - `src-tauri/src/lib.rs`：本地目录和共享命令。`desktop.rs` 只在桌面端编译，提供窗口缩放和模板保存。`picker.rs` 按目标选择桌面文件对话框或 Android 的 `PickerPlugin.kt`。
 - `vite.config.ts`：按构建目标裁掉桌面专用交互，选择 `src/desktop.css` 或 `src/android.css`。共用样式在 `src/style.css`。
 - `src/question.ts`：导入预览、练习和答题卡共用的题型、选项与答案表示。
-- `src-tauri/src/study.rs`：判分、练习轮次和统计。回归测试位于 `src-tauri/src/study/tests.rs`。
-- `src-tauri/src/init.sql`：基础表结构；`v2.sql` 支持多题库；`v3.sql` 按题库、模式保存练习进度；`v4.sql` 从旧记录重建题库统计，并保存自动跳题、延时和缩放。旧设置在首次启动时从本机 WebView 读取。数据库升级后不能直接用旧程序打开。后续改表需按 `user_version` 追加迁移。
+- `src-tauri/core/src/study.rs`：判分、练习轮次和统计。回归测试位于同目录的 study/tests.rs，基准测试位于 benchmarks.rs。
+- `src-tauri/core/src/init.sql`：基础表结构；`v2.sql` 支持多题库；`v3.sql` 按题库、模式保存练习进度；`v4.sql` 从旧记录重建题库统计，并保存自动跳题、延时和缩放。旧设置在首次启动时从本机 WebView 读取。数据库升级后不能直接用旧程序打开。后续改表需按 `user_version` 追加迁移。

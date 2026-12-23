@@ -25,9 +25,9 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
 
 #[derive(Serialize, Debug)]
 pub struct Card {
-    id: i64,
-    position: i64,
-    total: i64,
+    pub id: i64,
+    pub position: i64,
+    pub total: i64,
     kind: String,
     stem: String,
     choices: String,
