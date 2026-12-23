@@ -15,25 +15,28 @@ pub use study::{Action, Card};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
-pub struct Store(Connection);
+pub struct Store {
+    conn: Connection,
+    sheet: Option<study::Sheet>,
+}
 pub type Preferences = (bool, u32, u32); // auto next, tenths of a second, zoom percent
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let mut db = Connection::open(path)?;
         study::migrate(&mut db)?;
-        Ok(Self(db))
+        Ok(Self { conn: db, sheet: None })
     }
 
     pub fn preferences(&self, value: Option<Preferences>) -> Result<Option<Preferences>> {
         if let Some((auto_next, delay, scale)) = value {
-            self.0.execute(
+            self.conn.execute(
                 "INSERT OR REPLACE INTO preferences VALUES(1,?1,?2,?3)",
                 params![auto_next, delay, scale],
             )?;
             return Ok(value);
         }
-        self.0.query_row(
+        self.conn.query_row(
             "SELECT auto_next,delay_tenths,scale FROM preferences WHERE singleton=1",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -41,35 +44,47 @@ impl Store {
     }
 
     pub fn overview(&self) -> Result<Vec<Summary>> {
-        banks::overview(&self.0)
+        banks::overview(&self.conn)
     }
 
     pub fn titles(&self) -> Result<Vec<String>> {
-        banks::titles(&self.0)
+        banks::titles(&self.conn)
     }
 
     pub fn import(&mut self, title: &str, rows: &[Question]) -> Result<()> {
-        banks::import(&mut self.0, title, rows)
+        banks::import(&mut self.conn, title, rows)
     }
 
     pub fn select(&self, bank: i64) -> Result<()> {
-        banks::select(&self.0, bank)
+        banks::select(&self.conn, bank)
     }
 
     pub fn remove(&mut self, bank: i64, title: &str) -> Result<()> {
-        banks::remove(&mut self.0, bank, title)
+        self.sheet = None;
+        banks::remove(&mut self.conn, bank, title)
     }
 
     pub fn set_favorite(&self, bank: i64, mode: &str, id: i64, favorite: bool) -> Result<()> {
-        study::set_favorite(&self.0, bank, mode, id, favorite)
+        study::set_favorite(&self.conn, bank, mode, id, favorite)
     }
 
-    pub fn answer_sheet(&self, bank: i64, mode: &str) -> Result<Vec<u8>> {
-        study::answer_sheet(&self.0, bank, mode)
+    pub fn answer_sheet(&mut self, bank: i64, mode: &str) -> Result<Vec<u8>> {
+        study::Sheet::read(&mut self.sheet, &self.conn, bank, mode)
     }
 
     pub fn practice(&mut self, bank: i64, mode: &str, action: Action) -> Result<Option<Card>> {
-        study::act(&mut self.0, bank, mode, action)
+        let reset = matches!(action, Action::Open | Action::Finish { .. });
+        let answer = matches!(action, Action::Answer { .. });
+        let card = study::act(&mut self.conn, bank, mode, action)?;
+        // Only publish changes after the SQLite transaction commits.
+        if reset {
+            self.sheet = None;
+        } else if answer {
+            if let (Some(sheet), Some(result)) = (&mut self.sheet, &card) {
+                sheet.update(bank, mode, result);
+            }
+        }
+        Ok(card)
     }
 }
 

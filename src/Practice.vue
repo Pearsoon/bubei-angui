@@ -89,7 +89,13 @@ async function perform(action: Action) {
     // SQLite only accepts a bookmark for the active question. Commit it before moving.
     if (favoriteWrite.value) await favoriteWrite.value
     const previous = card.value
-    card.value = await invoke<Card | null>('practice', { bank, mode, action })
+    if (action.type === 'answer') {
+      if (!previous || previous.id !== action.id) return
+      const result = await invoke<Omit<Card, 'stem' | 'choices'>>('practice', { bank, mode, action })
+      Object.assign(previous, result)
+    } else {
+      card.value = await invoke<Card | null>('practice', { bank, mode, action })
+    }
     if (action.type === 'answer' && card.value) {
       drafts.delete(action.id)
       if (autoNext.value && !document.hidden && body.value && card.value.answer === action.choice &&

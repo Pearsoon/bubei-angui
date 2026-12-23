@@ -29,8 +29,11 @@ pub struct Card {
     pub position: i64,
     pub total: i64,
     kind: String,
-    stem: String,
-    choices: String,
+    // Answering updates the displayed card in place. Only open/jump need the text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stem: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    choices: Option<String>,
     favorite: bool,
     choice: Option<i64>,
     answer: Option<i64>,
@@ -74,11 +77,42 @@ pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<u8>> {
     rows.collect()
 }
 
-fn current(db: &Connection, bank: i64, mode: &str) -> Result<Card> {
+// Only retain the last requested sheet, never a second copy of question text.
+pub(crate) struct Sheet {
+    bank: i64,
+    mode: String,
+    version: i64,
+    states: Vec<u8>,
+}
+
+impl Sheet {
+    pub fn read(cache: &mut Option<Self>, db: &Connection, bank: i64, mode: &str) -> Result<Vec<u8>> {
+        // Other app instances can write the same SQLite file.
+        let version = db.prepare_cached("PRAGMA data_version")?.query_row([], |r| r.get::<_, i64>(0))?;
+        if let Some(s) = cache {
+            if s.bank == bank && s.mode == mode && s.version == version {
+                return Ok(s.states.clone());
+            }
+        }
+        let states = answer_sheet(db, bank, mode)?;
+        *cache = Some(Self { bank, mode: mode.into(), version, states: states.clone() });
+        Ok(states)
+    }
+
+    pub fn update(&mut self, bank: i64, mode: &str, card: &Card) {
+        if self.bank == bank && self.mode == mode {
+            if let Some(state) = self.states.get_mut((card.position - 1) as usize) {
+                *state = (*state & !3) | if card.choice == card.answer { 1 } else { 2 };
+            }
+        }
+    }
+}
+
+fn current(db: &Connection, bank: i64, mode: &str, include_text: bool) -> Result<Card> {
     // Seek forward first. Only look behind the cursor when there are gaps.
     db.prepare_cached(
         "SELECT q.id,r.position,s.total,
-                q.stem,q.choices,q.favorite,r.choice,
+                CASE WHEN ?3 THEN q.stem END,CASE WHEN ?3 THEN q.choices END,q.favorite,r.choice,
                 CASE WHEN r.choice IS NOT NULL THEN q.answer END,
                 CASE WHEN r.choice IS NOT NULL THEN q.explanation END,
                 CASE WHEN s.answered=s.total THEN s.correct END,
@@ -95,7 +129,7 @@ fn current(db: &Connection, bank: i64, mode: &str) -> Result<Card> {
          JOIN round_progress s ON s.bank=r.bank AND s.mode=r.mode
          WHERE r.mode=?1 AND r.bank=?2 AND r.active=1",
     )?.query_row(
-        params![mode, bank],
+        params![mode, bank, include_text],
         |r| {
             Ok(Card {
                 id: r.get(0)?,
@@ -202,6 +236,7 @@ fn jump(tx: &Transaction<'_>, bank: i64, mode: &str, id: i64, position: i64) -> 
 
 pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result<Option<Card>> {
     let tx = db.transaction()?;
+    let include_text = !matches!(action, Action::Answer { .. });
     match action {
         Action::Open => {
             if !open_round(&tx, bank, mode)? {
@@ -229,7 +264,7 @@ pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result
             return Ok(None);
         }
     }
-    let card = current(&tx, bank, mode)?;
+    let card = current(&tx, bank, mode, include_text)?;
     tx.commit()?;
     Ok(Some(card))
 }

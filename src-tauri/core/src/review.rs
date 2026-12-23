@@ -98,7 +98,7 @@ impl Review {
                 answer: e.key?, explanation: &d.explanation,
             })
         });
-        banks::insert(&mut db.0, title, rows)
+        banks::insert(&mut db.conn, title, rows)
     }
 }
 
@@ -146,7 +146,7 @@ mod tests {
         assert!(review.save(&mut db,"甲",false).is_err());
         review.save(&mut db,"乙",false)?;
         assert_eq!(db.overview()?[0].total,3);
-        let answer: i64 = db.0.query_row("SELECT answer FROM questions WHERE stem='修改后'",[],|r| r.get(0))?;
+        let answer: i64 = db.conn.query_row("SELECT answer FROM questions WHERE stem='修改后'",[],|r| r.get(0))?;
         assert_eq!(answer,1);
         assert!(Review::default().save(&mut db,"空",true).is_err());
         assert_eq!(db.titles()?.len(),2);
