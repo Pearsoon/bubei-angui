@@ -97,54 +97,54 @@ fn resolve(original: &str, kind: &str, choices: &[String]) -> Result<(i64, usize
     Err("答案未能匹配选项，请核对")
 }
 
-fn solve(d: &Draft, raw: &str) -> Result<(&'static str, i64), String> {
-    if d.stem.is_empty() { return Err("缺少题干".into()); }
-    if raw.trim().is_empty() { return Err("缺少答案".into()); }
-    let n = d.choices.len();
-    if !(2..=8).contains(&n) || d.choices.iter().any(String::is_empty) {
+fn solve(draft: &Draft, raw_answer: &str) -> Result<(&'static str, i64), String> {
+    if draft.stem.is_empty() { return Err("缺少题干".into()); }
+    if raw_answer.trim().is_empty() { return Err("缺少答案".into()); }
+    let choice_count = draft.choices.len();
+    if !(2..=8).contains(&choice_count) || draft.choices.iter().any(String::is_empty) {
         return Err("请连续填写 2 到 8 个选项".into());
     }
-    let (mask, count) = resolve(raw.trim(), &d.kind, &d.choices)?;
-    let kind = match d.kind.as_str() {
-        "" if count > 1 => MULTI,
+    let (mask, answer_count) = resolve(raw_answer.trim(), &draft.kind, &draft.choices)?;
+    let kind = match draft.kind.as_str() {
+        "" if answer_count > 1 => MULTI,
         "" | SINGLE => SINGLE,
         MULTI => MULTI,
-        BOOL if n == 2 => BOOL,
+        BOOL if choice_count == 2 => BOOL,
         BOOL => return Err("判断题应有两个选项".into()),
         other => return Err(format!("未识别的题型：{other}")),
     };
-    if mask >= (1 << n) {
+    if mask >= (1 << choice_count) {
         return Err("答案必须使用已有选项的字母".into());
     }
     let value = if kind == MULTI { mask } else { mask.trailing_zeros() as i64 };
-    if mask.count_ones() as usize != count || (kind == MULTI) != (count > 1)
-        || !valid_choice(kind, n, value) {
+    if mask.count_ones() as usize != answer_count || (kind == MULTI) != (answer_count > 1)
+        || !valid_choice(kind, choice_count, value) {
         return Err("答案数量与题型不符".into());
     }
     Ok((kind, value))
 }
 
-pub(super) fn check(mut d: Draft, other: &[&str], mut issue: String) -> Entry {
-    let kind = kind_of(&d.kind);
-    if kind != d.kind { d.kind = kind.into(); }
-    for c in d.choices.iter_mut().chain([&mut d.stem, &mut d.explanation]) {
+pub(super) fn check(mut draft: Draft, alternate_answers: &[&str], mut issue: String) -> Entry {
+    let kind = kind_of(&draft.kind);
+    if kind != draft.kind { draft.kind = kind.into(); }
+    for c in draft.choices.iter_mut().chain([&mut draft.stem, &mut draft.explanation]) {
         if c.trim().len() != c.len() { *c = c.trim().to_owned(); }
     }
-    while d.choices.last().is_some_and(String::is_empty) { d.choices.pop(); }
-    if d.kind.is_empty() && (d.choices.is_empty() && truth(&d.answer).is_some()
-        || d.choices.len() == 2 && d.choices.iter().any(|s| truth(s) == Some(true))
-            && d.choices.iter().any(|s| truth(s) == Some(false))) {
-        d.kind = BOOL.into();
+    while draft.choices.last().is_some_and(String::is_empty) { draft.choices.pop(); }
+    if draft.kind.is_empty() && (draft.choices.is_empty() && truth(&draft.answer).is_some()
+        || draft.choices.len() == 2 && draft.choices.iter().any(|s| truth(s) == Some(true))
+            && draft.choices.iter().any(|s| truth(s) == Some(false))) {
+        draft.kind = BOOL.into();
     }
-    if d.kind == BOOL && d.choices.is_empty() { d.choices = vec!["正确".into(), "错误".into()]; }
+    if draft.kind == BOOL && draft.choices.is_empty() { draft.choices = vec!["正确".into(), "错误".into()]; }
     let mut key = None;
     let mut warning = "";
     if issue.is_empty() {
-        let result = solve(&d, &d.answer);
-        for &alt in other {
-            if !alt.is_empty() && alt != d.answer && norm(alt) != norm(&d.answer)
-                && (result.is_err() || result != solve(&d, alt)) {
-                issue = format!("答案不一致：{} 与 {alt}，请核对", d.answer);
+        let result = solve(&draft, &draft.answer);
+        for &alternate in alternate_answers {
+            if !alternate.is_empty() && alternate != draft.answer && norm(alternate) != norm(&draft.answer)
+                && (result.is_err() || result != solve(&draft, alternate)) {
+                issue = format!("答案不一致：{} 与 {alternate}，请核对", draft.answer);
                 break;
             }
         }
@@ -152,14 +152,14 @@ pub(super) fn check(mut d: Draft, other: &[&str], mut issue: String) -> Entry {
             match result {
                 Err(err) => issue = err,
                 Ok((kind, value)) => {
-                    if d.kind != kind { d.kind = kind.into(); }
+                    if draft.kind != kind { draft.kind = kind.into(); }
                     key = Some(value);
-                    if d.choices.iter().enumerate().any(|(i,c)| d.choices[..i].iter().any(|s| equivalent(s,c))) {
+                    if draft.choices.iter().enumerate().any(|(i,c)| draft.choices[..i].iter().any(|s| equivalent(s,c))) {
                         warning = "选项文字重复，按原答案字母保留";
                     }
                 }
             }
         }
     }
-    Entry { draft: d, key, issue, warning }
+    Entry { draft, key, issue, warning }
 }

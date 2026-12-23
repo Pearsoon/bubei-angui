@@ -8,18 +8,18 @@ export const maxDelay = 3
 export const autoNextDelay = ref(0.8)
 type Preferences = [autoNext: boolean, delayTenths: number, scale: number]
 let savedScale = 100
-let ready = false
-let saving = false
-let pending: Preferences | undefined
+let settingsLoaded = false
+let savingSettings = false
+let pendingSettings: Preferences | undefined
 
 // Each portable copy has its own SQLite file. Read the old WebView keys only once.
 function legacySettings(): Preferences {
   try {
-    const delay = Number(localStorage.getItem('autoNextDelay') ?? 0.8)
+    const delaySeconds = Number(localStorage.getItem('autoNextDelay') ?? 0.8)
     const percent = import.meta.env.DESKTOP ? Number(localStorage.getItem('scale')) : 100
     return [
       localStorage.getItem('autoNext') === 'true',
-      Number.isFinite(delay) && delay >= 0 ? Math.round(Math.min(delay, maxDelay) * 10) : 8,
+      Number.isFinite(delaySeconds) && delaySeconds >= 0 ? Math.round(Math.min(delaySeconds, maxDelay) * 10) : 8,
       Number.isSafeInteger(percent) && percent > 0 ? Math.min(150, percent) : 100,
     ]
   } catch { return [false, 8, 100] }
@@ -28,26 +28,26 @@ export async function initSettings() {
   if (!isTauri()) return
   try {
     const stored = await invoke<Preferences | null>('preferences', { value: null })
-    const [next, delay, percent] = stored ?? legacySettings()
-    autoNext.value = next
-    autoNextDelay.value = delay / 10
-    savedScale = percent
-    ready = true
+    const [autoNextEnabled, delayTenths, scalePercent] = stored ?? legacySettings()
+    autoNext.value = autoNextEnabled
+    autoNextDelay.value = delayTenths / 10
+    savedScale = scalePercent
+    settingsLoaded = true
     if (!stored) saveSettings()
   } catch { error.value = '读取设置失败，本次使用默认设置' }
 }
 export async function saveSettings() {
-  if (!ready) return
-  pending = [autoNext.value, Math.round(autoNextDelay.value * 10), savedScale]
-  if (saving) return
-  saving = true
-  while (pending) {
-    const value: Preferences = pending
-    pending = undefined
+  if (!settingsLoaded) return
+  pendingSettings = [autoNext.value, Math.round(autoNextDelay.value * 10), savedScale]
+  if (savingSettings) return
+  savingSettings = true
+  while (pendingSettings) {
+    const value: Preferences = pendingSettings
+    pendingSettings = undefined
     try { await invoke('preferences', { value }) }
-    catch { if (!pending) error.value = '设置仅在本次使用中生效' }
+    catch { if (!pendingSettings) error.value = '设置仅在本次使用中生效' }
   }
-  saving = false
+  savingSettings = false
 }
 export function toggleAutoNext() {
   autoNext.value = !autoNext.value

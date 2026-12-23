@@ -2,26 +2,26 @@ import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, statSync, readFileSync, readdirSync } from 'node:fs'
 import { unzipSync } from 'fflate'
 import { gzipSync } from 'node:zlib'
-import { manifest, sections } from './native.mjs'
-import { checkSizes } from './size.mjs'
+import { readAndroidManifest, readPeSectionSizes } from './binaryMetadata.mjs'
+import { checkPackage } from './packageChecks.mjs'
 
 const [mode, input] = process.argv.slice(2)
 const local = mode === 'local'
-function latest() {
+function latestReleaseDir() {
   const dirs = ['release', ...readdirSync('release').filter(n => /^(master|experiment)-[a-f0-9]+$/.test(n)).map(n=>'release/'+n)]
   const zip = '/bubei-angui-windows-x64.zip'
   const matches = dirs.filter(d=>existsSync(d+zip) && readdirSync(d).some(f=>f.endsWith('.apk')))
   assert(matches.length, '请指定包含双端安装包的目录：npm run size -- release/master-提交号')
   return matches.sort((a,b)=>statSync(b+zip).mtimeMs-statSync(a+zip).mtimeMs)[0]
 }
-const dir = input || (local ? latest() : 'release')
+const dir = input || (local ? latestReleaseDir() : 'release')
 if (local) console.log('本地成品：'+dir)
 assert(['windows', 'android', 'local'].includes(mode), '指定 windows 或 android')
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 const config = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'))
 assert.equal(config.version, version, 'Tauri 与前端版本不一致')
 
-function frontend(desktop) {
+function verifyFrontend(desktop) {
   const root = 'dist/' + (desktop ? 'desktop' : 'android')
   const assets = root + '/assets'
   const parts = readdirSync(assets).filter(f => /\.(js|css)$/.test(f))
@@ -39,7 +39,7 @@ const files = {}
 for (const target of local ? ['windows','android'] : [mode]) {
   const desktop = target === 'windows'
   const bytes = {}
-  let privacy
+  let androidManifest
   function artifact(name, key) {
     const path = dir + '/' + name
     const data = readFileSync(path)
@@ -55,7 +55,7 @@ for (const target of local ? ['windows','android'] : [mode]) {
     assert(Object.keys(zip).every(name => allowed.includes(name)), '便携包包含额外文件')
     assert(zip['portable.flag'], '缺少便携标志')
     const exe = Buffer.from(zip['bubei-angui.exe'])
-    Object.assign(bytes, { EXE:exe.length }, sections(exe))
+    Object.assign(bytes, { EXE:exe.length }, readPeSectionSizes(exe))
     assert(exe.includes('window_scale') && !exe.includes('PickerPlugin'), '桌面命令或插件异常')
     assert(exe.includes(readFileSync('src-tauri/template.xlsx')), '缺少题库模板')
     const setup = artifact(config.productName + '_' + version + '_x64-setup.exe', 'Setup')
@@ -69,10 +69,10 @@ for (const target of local ? ['windows','android'] : [mode]) {
         return true
       }
     })
-    privacy = manifest(apk['AndroidManifest.xml'])
+    androidManifest = readAndroidManifest(apk['AndroidManifest.xml'])
     if (!local) {
-      assert.equal(privacy.app.allowBackup, false, '正式版必须显式关闭系统备份')
-      assert(privacy.app.dataExtractionRules, '缺少 Android 12+ 数据提取规则')
+      assert.equal(androidManifest.app.allowBackup, false, '正式版必须显式关闭系统备份')
+      assert(androidManifest.app.dataExtractionRules, '缺少 Android 12+ 数据提取规则')
     }
     const names = Object.keys(apk)
     assert(names.filter(n => n.startsWith('lib/')).every(n => n.startsWith('lib/arm64-v8a/')), '包含非 ARM64 原生库')
@@ -89,19 +89,19 @@ for (const target of local ? ['windows','android'] : [mode]) {
           return true
         }
       })
-      const config2 = manifest(compressed['AndroidManifest.xml'])
-      assert.deepEqual(config2.permissions, privacy.permissions)
-      assert.equal(privacy.app.extractNativeLibs, false)
-      assert.notEqual(config2.app.extractNativeLibs, false)
-      assert.deepEqual(config2.app, {...privacy.app,extractNativeLibs:config2.app.extractNativeLibs})
+      const compressedManifest = readAndroidManifest(compressed['AndroidManifest.xml'])
+      assert.deepEqual(compressedManifest.permissions, androidManifest.permissions)
+      assert.equal(androidManifest.app.extractNativeLibs, false)
+      assert.notEqual(compressedManifest.app.extractNativeLibs, false)
+      assert.deepEqual(compressedManifest.app, {...androidManifest.app,extractNativeLibs:compressedManifest.app.extractNativeLibs})
       assert(bytes['SO压缩'] < bytes.SO && lib.equals(compressed[name]), '原生库未压缩或两次编译结果不一致')
       assert.deepEqual(Object.keys(compressed).sort(), names.sort())
       for (const entry of names.filter(n=>n.endsWith('.dex')))
         assert(Buffer.from(apk[entry]).equals(compressed[entry]), 'DEX 不一致')
     }
   }
-  if (!local) Object.assign(bytes,frontend(desktop))
-  checkSizes(bytes,privacy)
+  if (!local) Object.assign(bytes,verifyFrontend(desktop))
+  checkPackage(bytes,androidManifest)
 }
 
 if (!local && process.env.GITHUB_OUTPUT) {

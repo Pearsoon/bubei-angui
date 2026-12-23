@@ -10,51 +10,51 @@ import {
 import { autoNext, autoNextDelay, error, maxDelay, resize, saveSettings, scale, toggleAutoNext } from './appState'
 import { banks, loadBanks, selectBank, removeBank, type Summary } from './banks'
 import AppDialog from './AppDialog.vue'
-import StudyNumbers from './StudyNumbers.vue'
+import StudyStats from './StudyStats.vue'
 import { version } from '../package.json'
 
 const router = useRouter()
 const desktop = !!import.meta.env.DESKTOP
 const route = useRoute()
-const stats = computed<Summary | undefined>(()=>banks.value[0])
-const working = ref(false)
-const removing = ref<Summary>()
-const dialog = ref<HTMLDialogElement>()
-const settings = ref(false)
+const activeBank = computed<Summary | undefined>(()=>banks.value[0])
+const bankBusy = ref(false)
+const bankToRemove = ref<Summary>()
+const deleteDialog = ref<HTMLDialogElement>()
+const settingsOpen = ref(false)
 const delayText = computed(() => autoNextDelay.value === 0 ? '立即' : autoNextDelay.value.toFixed(1) + ' 秒')
 const loadError = ref('')
 let dayRefresh: Promise<void> | undefined
-onBeforeRouteLeave(to => !working.value || to.name === 'home' || to.name === 'me' || to.name === 'banks')
+onBeforeRouteLeave(to => !bankBusy.value || to.name === 'home' || to.name === 'me' || to.name === 'banks')
 async function confirmRemoval(bank:Summary) {
-  removing.value=bank
+  bankToRemove.value=bank
   await nextTick()
-  dialog.value?.showModal()
+  deleteDialog.value?.showModal()
 }
-async function select(bank:number) {
-  if (working.value) return
-  if (stats.value?.id === bank) return goBack(router)
-  working.value = true
+async function switchBank(bankId:number) {
+  if (bankBusy.value) return
+  if (activeBank.value?.id === bankId) return goBack(router)
+  bankBusy.value = true
   try {
     await dayRefresh
-    await selectBank(bank)
+    await selectBank(bankId)
     if (route.name === 'banks') await goBack(router)
   } catch { error.value = '无法切换题库，请重试' }
-  finally { working.value = false; refreshDay() }
+  finally { bankBusy.value = false; refreshDay() }
 }
-async function remove() {
-  if (working.value || !removing.value) return
-  const bank = removing.value
-  working.value = true
+async function deleteBank() {
+  if (bankBusy.value || !bankToRemove.value) return
+  const bank = bankToRemove.value
+  bankBusy.value = true
   try {
     await dayRefresh
     await removeBank(bank)
-    dialog.value?.close()
-  } catch { dialog.value?.close(); error.value = '删除失败，请重试' }
-  finally { working.value = false; refreshDay() }
+    deleteDialog.value?.close()
+  } catch { deleteDialog.value?.close(); error.value = '删除失败，请重试' }
+  finally { bankBusy.value = false; refreshDay() }
 }
 const loading = ref(true)
 const progress = computed(() => {
-  const bank = stats.value
+  const bank = activeBank.value
   if (!bank) return 0
   return bank.done === bank.total ? 100 : Math.min(99, Math.round(bank.done / bank.total * 100))
 })
@@ -76,22 +76,22 @@ async function load() {
     loadError.value = isTauri() ? '未能打开本地题库' : '请从桌面或手机应用打开本地题库'
   } finally { loading.value = false }
 }
-let midnight: number
+let midnightTimer: number
 function scheduleRefresh() {
   const next = new Date()
   next.setHours(24, 0, 0, 0)
-  midnight = window.setTimeout(() => {
+  midnightTimer = window.setTimeout(() => {
     refreshDay()
     scheduleRefresh()
   }, next.getTime() - Date.now() + 100)
 }
 function refreshDay() {
-  if (!document.hidden && loadedDay && loadedDay !== new Date().toDateString() && !working.value)
+  if (!document.hidden && loadedDay && loadedDay !== new Date().toDateString() && !bankBusy.value)
     dayRefresh = load()
 }
 watch(() => route.name, () => {
-  settings.value = false
-  dialog.value?.close()
+  settingsOpen.value = false
+  deleteDialog.value?.close()
   refreshDay()
 })
 onMounted(() => {
@@ -100,42 +100,42 @@ onMounted(() => {
   document.addEventListener('visibilitychange', refreshDay)
 })
 onUnmounted(() => {
-  clearTimeout(midnight)
+  clearTimeout(midnightTimer)
   document.removeEventListener('visibilitychange', refreshDay)
 })
 </script>
 
 <template>
   <template v-if="!loading && !loadError">
-    <main v-show="route.name === 'home'" class="home" :inert="working">
+    <main v-show="route.name === 'home'" class="home" :inert="bankBusy">
       <header class="brand">
         <img src="/mark.svg" alt="">不背安规
         <span><ShieldCheck />本地离线</span>
       </header>
-      <section v-if="stats" class="hero">
-        <RouterLink class="bankname" to="/banks" :title="stats.title"><span>{{ stats.title }}</span><ChevronDown /></RouterLink>
+      <section v-if="activeBank" class="hero">
+        <RouterLink class="bankname" to="/banks" :title="activeBank.title"><span>{{ activeBank.title }}</span><ChevronDown /></RouterLink>
         <div class="dial-space"><div class="dial">
           <img src="/peek.svg" alt="" draggable="false">
           <svg viewBox="0 0 202 202" aria-hidden="true">
             <circle cx="101" cy="101" r="95" />
-            <circle v-if="stats.done" cx="101" cy="101" r="95" pathLength="100"
-              :stroke-dasharray="(stats.done / stats.total * 100) + ' 100'" />
+            <circle v-if="activeBank.done" cx="101" cy="101" r="95" pathLength="100"
+              :stroke-dasharray="(activeBank.done / activeBank.total * 100) + ' 100'" />
           </svg>
           <b>{{ progress }}<small>%</small></b>
-          <span><i>已练 </i>{{ stats.done }} / {{ stats.total }} 题</span>
+          <span><i>已练 </i>{{ activeBank.done }} / {{ activeBank.total }} 题</span>
         </div></div>
-        <RouterLink class="primary" :to="'/practice/'+stats.id+'/ordered'">
-          {{ stats.resume ? '继续练习' : '开始练习' }}<ArrowRight />
+        <RouterLink class="primary" :to="'/practice/'+activeBank.id+'/ordered'">
+          {{ activeBank.resume ? '继续练习' : '开始练习' }}<ArrowRight />
         </RouterLink>
       </section>
-      <div v-if="stats" class="shortcuts">
-        <RouterLink v-for="s in shortcuts" :key="s.mode" :to="'/practice/' + stats.id + '/' + s.mode">
+      <div v-if="activeBank" class="shortcuts">
+        <RouterLink v-for="s in shortcuts" :key="s.mode" :to="'/practice/' + activeBank.id + '/' + s.mode">
           <component :is="s.icon" :class="s.mode"/>{{ s.title }}
         </RouterLink>
       </div>
-      <section v-if="stats" class="daily">
+      <section v-if="activeBank" class="daily">
         <h2>今日学习 <small>当前题库</small></h2>
-        <StudyNumbers :count="stats.today" :correct="stats.correct" />
+        <StudyStats :count="activeBank.today" :correct="activeBank.correct" />
       </section>
       <div v-else class="welcome">
         <img src="/wink.svg" alt="">
@@ -148,37 +148,37 @@ onUnmounted(() => {
       <header>我的题库
         <RouterLink to="/import" class="textlink"><Plus/>导入题库</RouterLink>
       </header>
-      <div v-if="!stats" class="welcome">
+      <div v-if="!activeBank" class="welcome">
         <img src="/focus.svg" alt=""><h1>还没有题库</h1>
         <p>从本机选文件，或粘贴文字识别</p>
         <RouterLink class="primary" to="/import"><FileUp/>导入题库</RouterLink>
       </div>
       <template v-else>
         <p class="subtle">选择题库后，练习和学习记录会一起切换。</p>
-        <article v-for="b in banks" :key="b.id" class="bank-item" :class="{current:b.id===stats.id}">
-          <button class="pick" :disabled="working" @click="select(b.id)">
-            <strong>{{b.title}}</strong>
-            <small v-if="b.id===stats.id"><Check/>当前</small>
-            <span>已练 {{b.done}} / {{b.total}} 题</span>
-            <progress :value="b.done" :max="b.total" aria-label="已练进度"/>
-            <span class="counts"><CircleX class="wrong"/>错题 {{b.wrong}}<Bookmark class="favorites"/>收藏 {{b.favorites}}</span>
+        <article v-for="bank in banks" :key="bank.id" class="bank-item" :class="{current:bank.id===activeBank.id}">
+          <button class="pick" :disabled="bankBusy" @click="switchBank(bank.id)">
+            <strong>{{bank.title}}</strong>
+            <small v-if="bank.id===activeBank.id"><Check/>当前</small>
+            <span>已练 {{bank.done}} / {{bank.total}} 题</span>
+            <progress :value="bank.done" :max="bank.total" aria-label="已练进度"/>
+            <span class="counts"><CircleX class="wrong"/>错题 {{bank.wrong}}<Bookmark class="favorites"/>收藏 {{bank.favorites}}</span>
           </button>
-          <button class="delete" :disabled="working" :aria-label="'删除题库 '+b.title"
-            @click="confirmRemoval(b)"><Trash2/></button>
+          <button class="delete" :disabled="bankBusy" :aria-label="'删除题库 '+bank.title"
+            @click="confirmRemoval(bank)"><Trash2/></button>
         </article>
       </template>
-      <dialog v-if="removing" ref="dialog" aria-labelledby="delete-title" @close="removing=undefined"
-        @cancel="working && $event.preventDefault()">
-        <h2 id="delete-title">删除「{{removing.title}}」？</h2>
-        <p>这套题库的 {{removing.total}} 道题、错题、收藏和答题记录将一起删除，无法恢复。</p>
-        <div><button :disabled="working" @click="dialog?.close()">取消</button><button :disabled="working" class="problem" @click="remove">确认删除</button></div>
+      <dialog v-if="bankToRemove" ref="deleteDialog" aria-labelledby="delete-title" @close="bankToRemove=undefined"
+        @cancel="bankBusy && $event.preventDefault()">
+        <h2 id="delete-title">删除「{{bankToRemove.title}}」？</h2>
+        <p>这套题库的 {{bankToRemove.total}} 道题、错题、收藏和答题记录将一起删除，无法恢复。</p>
+        <div><button :disabled="bankBusy" @click="deleteDialog?.close()">取消</button><button :disabled="bankBusy" class="problem" @click="deleteBank">确认删除</button></div>
       </dialog>
     </main>
-    <main v-show="route.name === 'me'" class="me" :inert="working">
+    <main v-show="route.name === 'me'" class="me" :inert="bankBusy">
       <header>我的
-        <button class="settings-button" aria-label="设置" aria-haspopup="dialog" @click="settings = true"><Settings/></button>
+        <button class="settings-button" aria-label="设置" aria-haspopup="dialog" @click="settingsOpen = true"><Settings/></button>
       </header>
-      <AppDialog v-if="settings" class="settings" heading="练习设置" dismiss-on-backdrop @close="settings = false">
+      <AppDialog v-if="settingsOpen" class="settings" heading="练习设置" dismiss-on-backdrop @close="settingsOpen = false">
         <button class="row" role="switch" :aria-checked="autoNext" @click="toggleAutoNext">
           答对后自动下一题<span aria-hidden="true"></span>
         </button>
@@ -196,11 +196,11 @@ onUnmounted(() => {
         <img src="/wink.svg" alt="">
         <div><h1>不背安规</h1><p><ShieldCheck/>本地离线 · v{{version}}</p></div>
       </div>
-      <section v-if="stats">
-        <h2>学习记录<RouterLink to="/banks" class="record-title" :title="stats.title"><span>{{stats.title}}</span><ChevronRight /></RouterLink></h2>
+      <section v-if="activeBank">
+        <h2>学习记录<RouterLink to="/banks" class="record-title" :title="activeBank.title"><span>{{activeBank.title}}</span><ChevronRight /></RouterLink></h2>
         <div class="sheet">
-          <RouterLink class="row" :to="'/practice/'+stats.id+'/wrong'"><CircleX class="wrong"/>错题本<small>{{stats.wrong}} 题</small><ChevronRight /></RouterLink>
-          <RouterLink class="row" :to="'/practice/'+stats.id+'/favorites'"><Bookmark class="favorites"/>收藏夹<small>{{stats.favorites}} 题</small><ChevronRight /></RouterLink>
+          <RouterLink class="row" :to="'/practice/'+activeBank.id+'/wrong'"><CircleX class="wrong"/>错题本<small>{{activeBank.wrong}} 题</small><ChevronRight /></RouterLink>
+          <RouterLink class="row" :to="'/practice/'+activeBank.id+'/favorites'"><Bookmark class="favorites"/>收藏夹<small>{{activeBank.favorites}} 题</small><ChevronRight /></RouterLink>
         </div>
       </section>
       <section v-if="desktop && scale">

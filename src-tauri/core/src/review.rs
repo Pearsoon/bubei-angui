@@ -100,11 +100,11 @@ impl Review {
 
     pub fn save(&self, db: &mut Store, title: &str, skip: bool) -> crate::Result<()> {
         if !skip && !self.issues.is_empty() { return Err(crate::Error::InvalidQuery); }
-        let rows = self.entries.iter().filter_map(|e| {
-            let d = &e.draft;
+        let rows = self.entries.iter().filter_map(|entry| {
+            let draft = &entry.draft;
             Some(banks::Row {
-                kind: &d.kind, stem: &d.stem, choices: &d.choices,
-                answer: e.key?, explanation: &d.explanation,
+                kind: &draft.kind, stem: &draft.stem, choices: &draft.choices,
+                answer: entry.key?, explanation: &draft.explanation,
             })
         });
         banks::insert(&mut db.conn, title, rows)

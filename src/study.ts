@@ -1,27 +1,27 @@
 import { questionKinds, type Kind } from './question'
 
 // Navigation uses original round positions; only the progress counter is relative.
-export function kindProgress(states: Uint8Array, kind: Kind, current: number) {
-  const code = questionKinds.indexOf(kind)
+export function kindProgress(states: Uint8Array, kind: Kind, currentPosition: number) {
+  const kindIndex = questionKinds.indexOf(kind)
   let total = 0, answered = 0, correct = 0, position = 0
-  let first = 0, previous = 0, pending = 0, unanswered = 0
+  let firstPosition = 0, previous = 0, pending = 0, firstUnanswered = 0
   for (let i = 0; i < states.length; i++) {
-    if (states[i] >> 2 !== code) continue
-    const n = i + 1
-    first ||= n
+    if (states[i] >> 2 !== kindIndex) continue
+    const roundPosition = i + 1
+    firstPosition ||= roundPosition
     total++
-    if (n < current) previous = n
-    if (n === current) position = total
+    if (roundPosition < currentPosition) previous = roundPosition
+    if (roundPosition === currentPosition) position = total
     const status = states[i] & 3
     if (status) {
       answered++
       if (status === 1) correct++
     } else {
-      unanswered ||= n
-      if (n >= current) pending ||= n
+      firstUnanswered ||= roundPosition
+      if (roundPosition >= currentPosition) pending ||= roundPosition
     }
   }
-  return { total, position, answered, correct, previous, pending: pending || unanswered || null, start: unanswered || first }
+  return { total, position, answered, correct, previous, pending: pending || firstUnanswered || null, start: firstUnanswered || firstPosition }
 }
 
 export const modes = {

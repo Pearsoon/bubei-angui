@@ -1,8 +1,8 @@
 import { createApp } from 'vue'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
-import Home from './Home.vue'
-import Practice from './Practice.vue'
+import MainTabs from './MainTabs.vue'
+import PracticeSession from './PracticeSession.vue'
 import { initSettings } from './appState'
 import './style.css'
 import 'platform.css'
@@ -10,11 +10,11 @@ import 'platform.css'
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: '/', name: 'home', component: Home },
-    { path: '/banks', name: 'banks', component: Home },
-    { path: '/me', name: 'me', component: Home },
-    { path: '/import', name: 'import', component: () => import('./Import.vue') },
-    { path: '/practice/:bank/:mode(ordered|random|wrong|favorites)', name: 'practice', component: Practice },
+    { path: '/', name: 'home', component: MainTabs },
+    { path: '/banks', name: 'banks', component: MainTabs },
+    { path: '/me', name: 'me', component: MainTabs },
+    { path: '/import', name: 'import', component: () => import('./BankImport.vue') },
+    { path: '/practice/:bank/:mode(ordered|random|wrong|favorites)', name: 'practice', component: PracticeSession },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

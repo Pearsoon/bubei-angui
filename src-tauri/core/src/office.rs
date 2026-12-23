@@ -129,9 +129,9 @@ impl Source {
     pub fn preview(&self) -> Preview<'_> {
         Preview {
             text: !self.text.trim().is_empty(), notice: self.notice,
-            tables: self.tables.iter().map(|t| Sheet {
-                name: &t.name, header: t.mapping(None),
-                starts: t.rows.iter().take(51).map(|row| {
+            tables: self.tables.iter().map(|table| Sheet {
+                name: &table.name, header: table.mapping(None),
+                starts: table.rows.iter().take(51).map(|row| {
                     let mut label = String::new();
                     for cell in row.iter().filter(|s| !s.is_empty()) {
                         if !label.is_empty() { label.push(' '); }
@@ -151,12 +151,12 @@ impl Source {
             [] if view.text => Some(recognition::recognize_text(&self.text)?),
             [only] if !view.text && only.header.score > 0 &&
                 self.tables[0].rows.len() <= crate::banks::MAX_QUESTIONS + 1 => {
-                let h = &only.header;
-                let columns: Vec<String> = h.columns.iter().zip(&h.samples)
+                let header = &only.header;
+                let columns: Vec<String> = header.columns.iter().zip(&header.samples)
                     .map(|(&name, values)| if values.is_empty() { String::new() } else { name.into() })
                     .collect();
                 // An ambiguous mapping still goes through the manual column UI.
-                self.recognize(0, h.row, &columns).ok()
+                self.recognize(0, header.row, &columns).ok()
             }
             _ => None,
         };
@@ -171,8 +171,8 @@ impl Source {
 
     pub fn recognize(&self, sheet: i32, row: i32, columns: &[String]) -> Result<Vec<Entry>> {
         if sheet == -1 { return recognition::recognize_text(&self.text); }
-        let t = self.tables.get(sheet as usize).ok_or(INVALID)?;
-        recognition::recognize_table(&t.name, &t.rows, row, columns)
+        let table = self.tables.get(sheet as usize).ok_or(INVALID)?;
+        recognition::recognize_table(&table.name, &table.rows, row, columns)
     }
 }
 
@@ -214,9 +214,9 @@ pub fn read(name: &str, reader: impl Read) -> Result<Opened> {
                 if archive.file_names_raw().any(|file| file == path.as_bytes()) {
                     let file = archive.by_name(path).map_err(|_| INVALID)?;
                     let size = file.size();
-                    let n = file.take(size+1).read_to_end(&mut out).map_err(|_| INVALID)?;
-                    if n as u64 != size { return Err(INVALID); }
-                    out[offset..offset+4].copy_from_slice(&(n as u32).to_le_bytes());
+                    let bytes_read = file.take(size+1).read_to_end(&mut out).map_err(|_| INVALID)?;
+                    if bytes_read as u64 != size { return Err(INVALID); }
+                    out[offset..offset+4].copy_from_slice(&(bytes_read as u32).to_le_bytes());
                 }
             }
             return Ok(Opened::Word(out));
