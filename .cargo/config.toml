@@ -12,3 +12,6 @@ LIBSQLITE3_FLAGS = """
 -DSQLITE_OMIT_GET_TABLE -DSQLITE_OMIT_TCL_VARIABLE -DSQLITE_OMIT_EXPLAIN
 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DQS=0
 """
+
+[target.aarch64-linux-android]
+rustflags = ["-C", "force-unwind-tables=no"]

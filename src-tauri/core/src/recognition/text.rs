@@ -35,11 +35,11 @@ fn number(line: &str) -> Option<(u32, &str)> {
     Some((id,rest.trim_start()))
 }
 
-type Keys = BTreeMap<u32, String>;
+// Count matches only for IDs that have an answer in the key.
+type Keys = BTreeMap<u32, (String, u8)>;
 
 fn parse_keys(raw: &str, explicit: bool) -> Option<Keys> {
-    let cleaned: String = raw.chars().filter(|c| !c.is_whitespace()).map(width)
-        .map(|c| c.to_ascii_uppercase()).collect();
+    let cleaned = super::norm(raw);
     let mut rest = cleaned.as_str();
     let mut keys = Keys::new();
     while !rest.is_empty() {
@@ -62,7 +62,7 @@ fn parse_keys(raw: &str, explicit: bool) -> Option<Keys> {
             && value.chars().all(|c| ('A'..='H').contains(&c)) {
             return None; // "10A" can be an option literal.
         }
-        keys.entry(id).and_modify(String::clear).or_insert_with(|| value.into());
+        keys.entry(id).and_modify(|(answer, _)| answer.clear()).or_insert_with(|| (value.into(), 0));
     }
     Some(keys)
 }
@@ -117,15 +117,16 @@ impl Block<'_> {
 pub fn recognize_text(content: &str) -> Limit<Vec<Entry>> {
     // lines() consumes LF and CRLF; legacy Word also uses standalone CR.
     let mut lines: Vec<_> = content.lines().flat_map(|s| s.split('\r')).map(str::trim).collect();
-    let keys = extract(&mut lines);
-    let mut counts = BTreeMap::new();
+    let mut keys = extract(&mut lines);
     let mut numbered = false;
     for &line in &lines {
         if let Some((id,_)) = number(line) {
             if heading(line).is_none() {
                 numbered = true;
                 if keys.is_empty() { break; }
-                *counts.entry(id).or_insert(0usize) += 1;
+                if let Some((_, count)) = keys.get_mut(&id) {
+                    *count = count.saturating_add(1);
+                }
             }
         }
     }
@@ -139,10 +140,10 @@ pub fn recognize_text(content: &str) -> Limit<Vec<Entry>> {
         let mut d = Draft { source: format!("第 {} 行",b.start), stem, kind: kind.into(), ..Draft::default() };
         let mut issue = "";
         if let Some(id) = b.id {
-            if let Some(key) = keys.get(&id) {
-                if key.is_empty() || counts.get(&id) != Some(&1) {
+            if let Some((key, count)) = keys.get_mut(&id) {
+                if key.is_empty() || *count != 1 {
                     issue = "题号重复，无法唯一匹配文末答案";
-                } else { d.answer = key.clone(); }
+                } else { d.answer = std::mem::take(key); }
             }
         }
         // A per-question prefix overrides a section heading.
@@ -178,8 +179,8 @@ pub fn recognize_text(content: &str) -> Limit<Vec<Entry>> {
         blank = false;
     }
     flush(b, kind)?;
-    for (id, answer) in keys {
-        if !counts.contains_key(&id) {
+    for (id, (answer, count)) in keys {
+        if count == 0 {
             if out.len() >= MAX { return Err(TOO_MANY); }
             out.push(parse(Draft { source: format!("文末第 {id} 题"), answer, ..Draft::default() }, "文末答案缺少匹配的题号"));
         }
