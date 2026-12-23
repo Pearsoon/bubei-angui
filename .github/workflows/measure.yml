@@ -14,10 +14,13 @@ jobs:
       - name: Prepare Android 11 emulator
         run: |
           sudo chown "$USER" /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           image="system-images;android-30;google_apis;x86_64"
           sdkmanager --install "emulator" "platform-tools" "$image" >/dev/null
           echo no | avdmanager create avd --name compare --package "$image" --device pixel_4
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x compare
           "$ANDROID_HOME/emulator/emulator" -avd compare -no-window -no-boot-anim -no-snapshot -no-audio -gpu swiftshader_indirect -cores 2 -memory 3072 >"$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 150 adb wait-for-device || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
           timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
@@ -30,7 +33,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh run download 51232242109 -n android-arm64-test -D baseline
-          gh run watch 51264531263 --exit-status --interval 20
           gh run download 51264531263 -n android-arm64-test -D candidate
       - name: Compare launch, PSS and installed files
         run: |
