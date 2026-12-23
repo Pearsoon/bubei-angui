@@ -1,7 +1,8 @@
-mod banks;
-mod study;
+#[cfg(desktop)]
+mod desktop;
+mod picker;
 
-use rusqlite::Connection;
+use bubei_core::{Action, Preferences, Store};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{InvokeResponseBody, IpcResponse};
 use tauri::{Manager, State};
@@ -12,15 +13,17 @@ type DbReply = Result<InvokeResponseBody, &'static str>;
 async fn run_task(task: Box<dyn FnOnce() -> DbReply + Send>) -> DbReply {
     tauri::async_runtime::spawn_blocking(task)
         .await
-        .map_err(|_| "数据库任务未完成，请重试")?
+        .map_err(|_| "后台任务未完成，请重试")?
 }
 
-struct Database(Arc<Mutex<Connection>>);
+mod importer;
+
+struct Database(Arc<Mutex<Store>>);
 
 impl Database {
     fn run<T: IpcResponse>(
         &self,
-        op: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
+        op: impl FnOnce(&mut Store) -> bubei_core::Result<T> + Send + 'static,
     ) -> impl std::future::Future<Output = DbReply> {
         let connection = Arc::clone(&self.0);
         run_task(Box::new(move || {
@@ -34,18 +37,18 @@ impl Database {
     }
 }
 
-fn db_error(err: rusqlite::Error) -> &'static str {
+fn db_error(err: bubei_core::Error) -> &'static str {
     eprintln!("Database: {err}");
     "无法更新学习记录，请重试"
 }
 
 #[test]
 fn database_tasks_preserve_json_and_release_lock_on_error() {
-    let db = Database(Arc::new(Mutex::new(Connection::open_in_memory().unwrap())));
+    let db = Database(Arc::new(Mutex::new(Store::open(":memory:").unwrap())));
     tauri::async_runtime::block_on(async {
-        assert!(db.run(|conn| conn.execute_batch("invalid")).await.is_err());
-        let reply = db.run(|conn| conn.execute_batch("CREATE TABLE t(id INTEGER)")).await.unwrap();
-        reply.deserialize::<()>().unwrap();
+        assert!(db.run(|store| store.select(99)).await.is_err());
+        let reply = db.run(|store| store.preferences(None)).await.unwrap();
+        assert_eq!(reply.deserialize::<Option<Preferences>>().unwrap(), None);
         let reply = db.run(|_| Ok(vec!["题库", "A\"B"])).await.unwrap();
         assert_eq!(reply.deserialize::<Vec<String>>().unwrap(), ["题库", "A\"B"]);
     });
@@ -53,66 +56,34 @@ fn database_tasks_preserve_json_and_release_lock_on_error() {
 
 #[tauri::command]
 async fn overview(db: State<'_, Database>) -> DbReply {
-    db.run(move |conn| banks::overview(conn)).await
+    db.run(|store| store.overview()).await
 }
 
 #[tauri::command]
-fn save_template(app: tauri::AppHandle) -> Result<String, String> {
-    use std::io::{ErrorKind, Write};
-    let dir = app.path().download_dir().map_err(|_| "无法定位下载目录")?;
-    for i in 0..1000 {
-        let suffix = if i == 0 { String::new() } else { format!(" ({i})") };
-        let path = dir.join(format!("不背安规-题库模板{suffix}.xlsx"));
-        match std::fs::File::create_new(&path) {
-            Ok(mut file) => {
-                if file.write_all(include_bytes!("../template.xlsx")).is_err() {
-                    drop(file);
-                    let _ = std::fs::remove_file(&path);
-                    return Err("模板写入失败".into());
-                }
-                return Ok(path.display().to_string());
-            }
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
-            Err(_) => break,
-        }
-    }
-    Err("无法保存到下载目录，请检查写入权限".into())
-}
-
-#[tauri::command]
-async fn import_bank(
-    db: State<'_, Database>,
-    title: String,
-    rows: Vec<banks::Question>,
-) -> DbReply {
-    db.run(move |conn| banks::import(conn, &title, &rows)).await
-}
-
-#[tauri::command]
-async fn bank_titles(db: State<'_, Database>) -> DbReply {
-    db.run(move |conn| banks::titles(conn)).await
+async fn preferences(db: State<'_, Database>, value: Option<Preferences>) -> DbReply {
+    db.run(move |store| store.preferences(value)).await
 }
 
 #[tauri::command]
 async fn select_bank(db: State<'_, Database>, bank: i64) -> DbReply {
-    db.run(move |conn| banks::select(conn, bank)).await
+    db.run(move |store| store.select(bank)).await
 }
 
 #[tauri::command]
 async fn remove_bank(db: State<'_, Database>, bank: i64, title: String) -> DbReply {
-    db.run(move |conn| banks::remove(conn, bank, &title)).await
+    db.run(move |store| store.remove(bank, &title)).await
 }
 
 #[tauri::command]
 async fn set_favorite(
     db: State<'_, Database>, bank: i64, mode: String, id: i64, favorite: bool,
 ) -> DbReply {
-    db.run(move |conn| study::set_favorite(conn, bank, &mode, id, favorite)).await
+    db.run(move |store| store.set_favorite(bank, &mode, id, favorite)).await
 }
 
 #[tauri::command]
 async fn answer_sheet(db: State<'_, Database>, bank: i64, mode: String) -> DbReply {
-    db.run(move |conn| study::answer_sheet(conn, bank, &mode)).await
+    db.run(move |store| store.answer_sheet(bank, &mode).map(tauri::ipc::Response::new)).await
 }
 
 #[tauri::command]
@@ -120,61 +91,18 @@ async fn practice(
     bank: i64,
     db: State<'_, Database>,
     mode: String,
-    action: study::Action,
+    action: Action,
 ) -> DbReply {
-    db.run(move |conn| study::act(conn, bank, &mode, action)).await
-}
-
-#[cfg(desktop)]
-fn resize(window: &tauri::WebviewWindow, percent: u32, initial: bool) -> tauri::Result<u32> {
-    let mut scale = percent.clamp(75, 150);
-    let monitor = window.current_monitor()?;
-    if let Some(monitor) = &monitor {
-        let area = monitor
-            .work_area()
-            .size
-            .to_logical::<f64>(monitor.scale_factor());
-        let max_pct = ((area.height - 48.0) / 8.0)
-            .min((area.width - 24.0) / 4.0)
-            .floor() as u32;
-        scale = scale.min(max_pct.max(1));
-    }
-    window.set_size(tauri::LogicalSize::new(4 * scale, 8 * scale))?;
-    if initial {
-        window.center()?;
-    } else if let Some(monitor) = monitor {
-        // Keep the user's placement; only move the window if it no longer fits.
-        let area = monitor.work_area();
-        let size = window.outer_size()?;
-        let pos = window.outer_position()?;
-        let mut target = pos;
-        let right = area.position.x + area.size.width.saturating_sub(size.width) as i32;
-        let bottom = area.position.y + area.size.height.saturating_sub(size.height) as i32;
-        target.x = pos.x.clamp(area.position.x, right);
-        target.y = pos.y.clamp(area.position.y, bottom);
-        if target != pos {
-            window.set_position(target)?;
-        }
-    }
-    Ok(scale)
-}
-
-#[tauri::command]
-fn window_scale(window: tauri::WebviewWindow, percent: u32, initial: bool) -> Result<Option<u32>, String> {
-    #[cfg(desktop)]
-    return resize(&window, percent, initial)
-        .map(Some)
-        .map_err(|e| e.to_string());
-    #[cfg(mobile)]
-    {
-        let _ = (window, percent, initial);
-        Ok(None)
-    }
+    db.run(move |store| store.practice(bank, &mode, action)).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(picker::plugin());
+    builder
+        .manage(importer::Session::default())
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             #[cfg(windows)]
@@ -184,22 +112,28 @@ pub fn run() {
                 .map(|base| base.join("data"))
                 .unwrap_or(dir);
             std::fs::create_dir_all(&dir)?;
-            let mut db = Connection::open(dir.join("study.sqlite3"))?;
-            study::migrate(&mut db)?;
+            let db = Store::open(dir.join("study.sqlite3"))?;
             app.manage(Database(Arc::new(Mutex::new(db))));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             overview,
-            save_template,
-            import_bank,
-            bank_titles,
+            preferences,
+            #[cfg(desktop)]
+            desktop::save_template,
+            importer::open_source,
+            importer::map_columns,
+            importer::recognize,
+            importer::preview_page,
+            importer::close_source,
+            importer::import_bank,
             select_bank,
             remove_bank,
             set_favorite,
             answer_sheet,
             practice,
-            window_scale
+            #[cfg(desktop)]
+            desktop::window_scale
         ])
         .run(tauri::generate_context!())
         .expect("应用启动失败");

@@ -1,11 +1,11 @@
 # 不背安规 · 0.3.1
 
-面向 Windows、Android、macOS 的本地刷题框架。Vue 3 与 TypeScript 共用一套竖屏页面，Tauri 2 调用 Rust，SQLite 存储题目和答题记录。不需要账号或业务服务器。
+面向 Windows 和 Android 的本地刷题应用。Vue 3 与 TypeScript 共用一套竖屏页面，Tauri 2 调用 Rust，SQLite 存储题目、答题记录及设置。不需要账号或业务服务器。
 
 ## 在本机试用
 
-- 直接启动 `release/portable/bubei-angui.exe`。复制到另一台电脑时解压整个 `release/bubei-angui-windows-x64.zip`，不要单独拿走 EXE。
-- 安装版位于 `release/*-setup.exe`。两个版本都需要系统已有 WebView2 运行时，安装包不包含该运行时。
+- 本机打包后可启动 `release/portable/bubei-angui.exe`。主分支构建包可按提交存放在 `release/master-<提交号>/`，解压整个 `bubei-angui-windows-x64.zip` 后启动，保留同目录的 `portable.flag`。
+- Windows 安装包为 `*-setup.exe`。两个版本都需要系统已有 WebView2 运行时，安装包不包含该运行时。
 - 便携版通过同目录 `portable.flag` 识别，数据在 `data/study.sqlite3`。安装版使用系统应用本地目录（Windows 为 `%LOCALAPPDATA%/app.bubei.angui/`），两份记录独立。备份时先关闭应用。
 - 电脑内容区基准 400 × 800，按工作区上限缩小。使用「我的」里的加减按钮或 Ctrl + 滚轮缩放，Ctrl + 0 恢复默认比例。
 
@@ -35,7 +35,7 @@
 
 ## 视觉资源
 
-- [矢量标志](public/mark.svg) 为应用图标源文件，三端图标位于 `src-tauri/icons`。
+- [矢量标志](public/mark.svg) 为应用图标源文件，平台图标位于 `src-tauri/icons`。
 - [public](public/) 只保留应用实际引用的标志、表情和探头图案。设计提案和预览图不参与构建。
 
 ## 开发
@@ -48,28 +48,39 @@
 | --- | --- |
 | `npm run desktop` | 运行带原生数据库的开发版 |
 | `npm test` | 题库解析、答案匹配和选项列回归测试 |
-| `npm run build` | Vue 类型检查与前端构建；仅打开网页不能调用 SQLite |
-| `cargo test --manifest-path src-tauri/Cargo.toml --lib` | 数据库事务、继续练习和复习测试 |
+| `npm run build` | 桌面前端类型检查与构建，输出 dist/desktop |
+| `npm run dev:android` / `npm run build -- --mode android` | 手机页面预览 / 构建，输出 dist/android；网页预览不含原生 SQLite 和文件选择器 |
+| `cargo test --manifest-path src-tauri/core/Cargo.toml --lib --locked` | 仅测试离线核心，不需要 Tauri、Node 或 WebView |
+| `cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib --release --locked` | 同时测试核心与 Tauri 接口 |
+| `cargo test --manifest-path src-tauri/core/Cargo.toml --lib --release --locked -- --ignored --nocapture` | 运行离线核心基准测试 |
 | `npm run win` | Windows MSVC 环境一次生成 NSIS 安装包和便携 ZIP，输出到 release |
-| `npm run mac` | 在 macOS 环境生成 DMG |
 | `npm run apk` | 自动初始化、同步小折图标、打包 ARM64 测试版并验证签名，输出到 release |
 
 Android 环境：JDK 21、Android SDK 36、Build Tools 36.0.0、NDK r28c，设置 ANDROID_HOME、NDK_HOME，再运行 `rustup target add aarch64-linux-android`。生成的安卓工程不入库，需长期保留的配置在 scripts/android.mjs 中维护。
 
-GitHub Actions：推送到 master 分支或推送 v 开头的标签时自动构建，也可在 Actions → Build → Run workflow 手动执行。任务分别生成 Windows 安装包与便携 ZIP、macOS DMG 和 Android APK，在运行页 Artifacts 保留 14 天。macOS 未签名公证。
+GitHub Actions：推送到 master 分支或推送 v 开头的标签时自动构建两端。只改 Markdown 或 docs 的分支推送跳过构建；连续推送同一分支会取消过时构建。Actions → Build → Run workflow 可以选择 all、windows 或 android。产物在 Artifacts 保留 14 天。
+
+Tauri 用 tauri.conf.json 加载公共配置，按目标合并 tauri.windows.conf.json 或 tauri.android.conf.json。Android 的最低 API 为 26。两端分别生成前端资源，避免本地交替编译时覆盖。上传前用 `node scripts/verify.mjs windows` 或 `node scripts/verify.mjs android` 检查相应前端和安装包。仅上传校验过的文件，运行摘要列出体积，超过预设值会警告。
+
+构建参考：[Tauri 官方矩阵](https://github.com/tauri-apps/tauri-action/blob/dev/.github/workflows/test-action.yml)、[HuLa 手动选择平台](https://github.com/HuLaSpark/HuLa/blob/master/.github/workflows/debug-build.yml)、[Spacedrive 并发控制](https://github.com/spacedriveapp/spacedrive/blob/main/.github/workflows/ci.yml)。
 
 Windows 任务同时检查题库识别和 SQLite 练习逻辑。发布构建启用完整链接时优化，以较长编译时间换取更小的程序。Actions 缓存 npm、Rust 和 Android Gradle 依赖。安卓打包遇到 HTTP 429 时最多再试两次，分别等待 30、60 秒；其他错误直接停止。
 
-三端共用内置 SQLite。`.cargo/config.toml` 关闭了未用的全文检索、空间索引、DBSTAT 和 Soundex，保留题库迁移及判题所需的 JSON 支持。Tauri 按静态权限裁剪插件命令；新增插件或动态授权时需核对所需权限。
+两端共用内置 SQLite，使用单个私有连接。`.cargo/config.toml` 关闭了未用的全文检索、空间索引、DBSTAT、Soundex、STAT4、列来源查询、共享缓存和动态扩展加载，保留题库迁移及判题所需的 JSON 支持。Tauri 按静态权限裁剪插件命令；新增插件或动态授权时需核对所需权限。
 
 APK 使用测试签名。本地复用 .tools/android/debug.keystore，云端默认每次新建，签名不同不能覆盖安装。要覆盖本地测试版，将该文件的 Base64 内容存到仓库 Actions Secret `ANDROID_TEST_KEYSTORE_BASE64`。不要提交密钥或把测试签名用于商店发布。
+
+## 性能基准
+
+Windows 构建在测试后复用 Release 测试程序，输出 BENCH 行和 Actions 摘要。基准只用 Rust 标准库计时，使用内存数据库和合成题库。每项预热一次、采样 21 次，报告中位数和 P95（微秒）。导入每次新增一万题，累计 22 套；答题与跳题合并计时。另测首页统计、一万题答题卡和随附 Excel 模板解析。结果不包含磁盘写入、界面渲染和跨进程传输，适合在相同机器上多次对照，不设置跨机器硬性耗时门槛。
 
 ## 代码入口
 
 - `src/App.vue`、`src/Home.vue`、`src/Practice.vue`：导航、首页和练习界面。
-- `src/Import.vue`、`src/importer.ts`：文件解析与预览。CSV 与粘贴表格共用 `src/delimited.ts`，以文本保留前导零及多行字段。识别逻辑位于 src/office.ts、src/tables.ts、src/textQuestions.ts 和 src/recognition.ts。
-- `src-tauri/src/banks.rs`：题库管理和统计。
-- `src-tauri/src/lib.rs`：本地目录、桌面缩放、Tauri 命令。
+- `src/Import.vue`、`src/importer.ts`、`src/recognition.ts`、`src/tables.ts`：文件选择、DOCX 的平台 XML 解析、手动映射与分页预览。翻页和修题共用 `preview_page`，题库名称复用首页摘要，重名由 SQLite 最终校验。
+- `src-tauri/core`：独立 Rust 库，和外壳共用 Cargo.lock。`src/office.rs` 读取文件，`src/recognition/` 识别表格与文本，`src/review.rs` 保留识别结果和筛选索引，`src/banks.rs` 在确认导入时单事务入库。
+- `src-tauri/src/lib.rs`：本地目录和共享命令。`desktop.rs` 只在桌面端编译，提供窗口缩放和模板保存。`picker.rs` 按目标选择桌面文件对话框或 Android 的 `PickerPlugin.kt`。
+- `vite.config.ts`：按构建目标裁掉桌面专用交互，选择 `src/desktop.css` 或 `src/android.css`。共用样式在 `src/style.css`。
 - `src/question.ts`：导入预览、练习和答题卡共用的题型、选项与答案表示。
-- `src-tauri/src/study.rs`：判分、练习轮次和统计。回归测试位于 `src-tauri/src/study/tests.rs`。
-- `src-tauri/src/init.sql`：基础表结构；`v2.sql` 支持多题库；`v3.sql` 按题库、模式从已有练习重建进度，之后与每次答题在同一事务中更新。数据库升级后不能直接用旧程序打开。后续改表需按 `user_version` 追加迁移。
+- `src-tauri/core/src/study.rs`：判分、练习轮次和统计。回归测试位于同目录的 study/tests.rs，基准测试位于 benchmarks.rs。
+- `src-tauri/core/src/init.sql`：基础表结构；`v2.sql` 支持多题库；`v3.sql` 保存练习进度；`v4.sql` 重建题库统计并保存设置；`v5.sql` 为连续题号的顺序练习按访问保存题位。旧轮次和其他模式继续使用完整题序。数据库升级后不能直接用旧程序打开。后续改表需按 `user_version` 追加迁移。

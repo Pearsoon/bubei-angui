@@ -5,7 +5,7 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
     db.pragma_update(None, "foreign_keys", true)?;
     let tx = db.transaction()?;
     let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?;
-    if !(0..=3).contains(&version) {
+    if !(0..=5).contains(&version) {
         return Err(InvalidQuery);
     }
     if version == 0 {
@@ -17,17 +17,26 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
     if version < 3 {
         tx.execute_batch(include_str!("v3.sql"))?;
     }
+    if version < 4 {
+        tx.execute_batch(include_str!("v4.sql"))?;
+    }
+    if version < 5 {
+        tx.execute_batch(include_str!("v5.sql"))?;
+    }
     tx.commit()
 }
 
 #[derive(Serialize, Debug)]
 pub struct Card {
-    id: i64,
-    position: i64,
-    total: i64,
+    pub id: i64,
+    pub position: i64,
+    pub total: i64,
     kind: String,
-    stem: String,
-    choices: String,
+    // Answering updates the displayed card in place. Only open/jump need the text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stem: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    choices: Option<String>,
     favorite: bool,
     choice: Option<i64>,
     answer: Option<i64>,
@@ -59,45 +68,87 @@ pub fn set_favorite(db: &Connection, bank: i64, mode: &str, id: i64, favorite: b
     Ok(())
 }
 
-#[derive(Serialize, Debug, PartialEq)]
-pub struct SheetItem {
-    kind: String,
-    correct: Option<bool>,
-}
-
-pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<SheetItem>> {
-    let mut stmt = db.prepare(
-        "SELECT q.kind,r.choice=q.answer FROM rounds r JOIN questions q ON r.question=q.id
-         WHERE r.bank=?1 AND r.mode=?2 ORDER BY r.position",
+// One byte per position: questionKinds index << 2 | (0 pending, 1 right, 2 wrong).
+pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<u8>> {
+    let tx = db.unchecked_transaction()?;
+    // Read the immutable kind bytes in id order. Only visited questions have a
+    // rounds row, so overlay their scores instead of sorting a full outer list.
+    let mut kinds = tx.prepare_cached(
+        "SELECT CASE q.kind WHEN '单选题' THEN 0 WHEN '多选题' THEN 4 WHEN '判断题' THEN 8 END
+         FROM round_progress s JOIN questions q ON q.id BETWEEN s.first_id AND s.first_id+(s.total-1)
+         WHERE s.bank=?1 AND s.mode=?2 AND s.first_id IS NOT NULL AND q.bank=s.bank
+         ORDER BY q.id",
     )?;
-    let rows = stmt.query_map(params![bank, mode], |r| {
-        Ok(SheetItem { kind: r.get(0)?, correct: r.get(1)? })
-    })?;
-    rows.collect()
+    let mut states = kinds.query_map(params![bank, mode], |r| r.get::<_, u8>(0))?
+        .collect::<Result<Vec<_>>>()?;
+    if states.is_empty() {
+        // Legacy rounds, random and review modes keep their exact saved order.
+        let mut stmt = tx.prepare_cached(
+            "SELECT CASE q.kind WHEN '单选题' THEN 0 WHEN '多选题' THEN 4 WHEN '判断题' THEN 8 END
+                  + CASE WHEN r.choice IS NULL THEN 0 WHEN r.choice=q.answer THEN 1 ELSE 2 END
+             FROM rounds r JOIN questions q ON r.question=q.id
+             WHERE r.bank=?1 AND r.mode=?2 ORDER BY r.position",
+        )?;
+        let rows = stmt.query_map(params![bank, mode], |r| r.get(0))?;
+        return rows.collect();
+    }
+    let mut scores = tx.prepare_cached(
+        "SELECT r.position,CASE WHEN r.choice=q.answer THEN 1 ELSE 2 END
+         FROM rounds r JOIN questions q ON r.question=q.id
+         WHERE r.bank=?1 AND r.mode=?2 AND r.choice IS NOT NULL",
+    )?;
+    let mut rows = scores.query(params![bank, mode])?;
+    while let Some(row) = rows.next()? {
+        let index = row.get::<_, usize>(0)?.checked_sub(1).ok_or(InvalidQuery)?;
+        *states.get_mut(index).ok_or(InvalidQuery)? |= row.get::<_, u8>(1)?;
+    }
+    Ok(states)
 }
 
-fn current(db: &Connection, bank: i64, mode: &str) -> Result<Card> {
-    // Seek forward first. Only look behind the cursor when there are gaps.
-    db.prepare_cached(
+// Only retain the last requested sheet, never a second copy of question text.
+pub(crate) struct Sheet {
+    bank: i64,
+    mode: String,
+    version: i64,
+    states: Vec<u8>,
+}
+
+impl Sheet {
+    pub fn read(cache: &mut Option<Self>, db: &Connection, bank: i64, mode: &str) -> Result<Vec<u8>> {
+        // Other app instances can write the same SQLite file.
+        let version = db.prepare_cached("PRAGMA data_version")?.query_row([], |r| r.get::<_, i64>(0))?;
+        if let Some(s) = cache {
+            if s.bank == bank && s.mode == mode && s.version == version {
+                return Ok(s.states.clone());
+            }
+        }
+        let states = answer_sheet(db, bank, mode)?;
+        *cache = Some(Self { bank, mode: mode.into(), version, states: states.clone() });
+        Ok(states)
+    }
+
+    pub fn update(&mut self, bank: i64, mode: &str, card: &Card) {
+        if self.bank == bank && self.mode == mode {
+            if let Some(state) = self.states.get_mut((card.position - 1) as usize) {
+                *state = (*state & !3) | if card.choice == card.answer { 1 } else { 2 };
+            }
+        }
+    }
+}
+
+fn current(db: &Connection, bank: i64, mode: &str, include_text: bool) -> Result<Card> {
+    let mut card = db.prepare_cached(
         "SELECT q.id,r.position,s.total,
-                q.stem,q.choices,q.favorite,r.choice,
+                CASE WHEN ?3 THEN q.stem END,CASE WHEN ?3 THEN q.choices END,q.favorite,r.choice,
                 CASE WHEN r.choice IS NOT NULL THEN q.answer END,
                 CASE WHEN r.choice IS NOT NULL THEN q.explanation END,
                 CASE WHEN s.answered=s.total THEN s.correct END,
-                q.kind,s.answered,
-                CASE WHEN s.answered=s.total THEN NULL
-                     WHEN r.choice IS NULL AND s.answered+1=s.total THEN r.position
-                     ELSE coalesce((
-                    SELECT min(position) FROM rounds
-                    WHERE mode=?1 AND bank=?2 AND position>r.position AND choice IS NULL
-                ), (
-                    SELECT min(position) FROM rounds WHERE mode=?1 AND bank=?2 AND choice IS NULL
-                )) END
+                q.kind,s.answered
          FROM rounds r JOIN questions q ON q.id=r.question
          JOIN round_progress s ON s.bank=r.bank AND s.mode=r.mode
          WHERE r.mode=?1 AND r.bank=?2 AND r.active=1",
     )?.query_row(
-        params![mode, bank],
+        params![mode, bank, include_text],
         |r| {
             Ok(Card {
                 id: r.get(0)?,
@@ -112,10 +163,29 @@ fn current(db: &Connection, bank: i64, mode: &str) -> Result<Card> {
                 correct: r.get(9)?,
                 kind: r.get(10)?,
                 answered: r.get(11)?,
-                pending: r.get(12)?,
+                pending: None,
             })
         },
-    )
+    )?;
+    if card.answered < card.total {
+        let mut pos = card.position + 1;
+        // Only scan the consecutive answered run. A missing row is also unanswered.
+        let mut stmt = db.prepare_cached(
+            "SELECT position,choice IS NOT NULL FROM rounds
+             WHERE bank=?1 AND mode=?2 AND position>=?3 ORDER BY position",
+        )?;
+        for _ in 0..2 {
+            if pos > card.total { pos = 1; }
+            let mut rows = stmt.query(params![bank, mode, pos])?;
+            while let Some(row) = rows.next()? {
+                if row.get::<_, i64>(0)? != pos || !row.get::<_, bool>(1)? { break; }
+                pos += 1;
+            }
+            if pos <= card.total { break; }
+        }
+        card.pending = Some(pos);
+    }
+    Ok(card)
 }
 
 fn clear_round(tx: &Transaction<'_>, bank: i64, mode: &str) -> Result<()> {
@@ -141,6 +211,25 @@ fn open_round(tx: &Transaction<'_>, bank: i64, mode: &str) -> Result<bool> {
         return Ok(true);
     }
     clear_round(tx, bank, mode)?;
+    // Imported banks are immutable and normally occupy one contiguous id range.
+    // Keep the original snapshot path for older banks with gaps.
+    if mode == "ordered" && tx.execute(
+        "INSERT INTO round_progress(bank,mode,total,first_id)
+         SELECT bank,?2,total,lo FROM (
+           SELECT bank,total,
+             (SELECT min(id) FROM questions WHERE bank=?1) lo,
+             (SELECT max(id) FROM questions WHERE bank=?1) hi
+           FROM bank_stats WHERE bank=?1
+         ) WHERE hi-lo+1=total",
+        params![bank, mode],
+    )? == 1 {
+        tx.execute(
+            "INSERT INTO rounds(bank,mode,position,question,active)
+             SELECT bank,mode,1,first_id,1 FROM round_progress WHERE bank=?1 AND mode=?2",
+            params![bank, mode],
+        )?;
+        return Ok(true);
+    }
     let total = tx.execute(
         &format!(
             "INSERT INTO rounds(bank,mode,position,question,active)
@@ -196,7 +285,11 @@ fn jump(tx: &Transaction<'_>, bank: i64, mode: &str, id: i64, position: i64) -> 
     let moved = tx.prepare_cached(
         "UPDATE rounds SET active=1 WHERE bank=?1 AND mode=?2 AND position=?3",
     )?.execute(params![bank, mode, position])?;
-    if moved != 1 {
+    if moved == 0 && tx.prepare_cached(
+        "INSERT INTO rounds(bank,mode,position,question,active)
+         SELECT bank,mode,?3,first_id+(?3-1),1 FROM round_progress
+         WHERE bank=?1 AND mode=?2 AND first_id IS NOT NULL AND ?3 BETWEEN 1 AND total",
+    )?.execute(params![bank, mode, position])? != 1 {
         return Err(InvalidQuery);
     }
     Ok(())
@@ -204,6 +297,7 @@ fn jump(tx: &Transaction<'_>, bank: i64, mode: &str, id: i64, position: i64) -> 
 
 pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result<Option<Card>> {
     let tx = db.transaction()?;
+    let include_text = !matches!(action, Action::Answer { .. });
     match action {
         Action::Open => {
             if !open_round(&tx, bank, mode)? {
@@ -231,7 +325,7 @@ pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result
             return Ok(None);
         }
     }
-    let card = current(&tx, bank, mode)?;
+    let card = current(&tx, bank, mode, include_text)?;
     tx.commit()?;
     Ok(Some(card))
 }

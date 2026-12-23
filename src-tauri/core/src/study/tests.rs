@@ -13,6 +13,80 @@ fn sample() -> Question {
 }
 
 #[test]
+fn ordered_only_stores_visited_positions_and_handles_id_gaps() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    migrate(&mut db)?;
+    import(&mut db, "其他", &[sample()])?;
+    import(&mut db, "连续", &[sample(), sample(), sample(), sample()])?;
+    let mode = "ordered";
+    let first = act(&mut db, 2, mode, Open)?.unwrap();
+    assert_eq!((first.id, first.total), (2, 4));
+    assert_eq!(db.query_row("SELECT count(*) FROM rounds", [], |r| r.get::<_, i64>(0))?, 1);
+    let id = first.id;
+    assert!(act(&mut db, 2, mode, Jump { id, position: 0 }).is_err());
+    let last = act(&mut db, 2, mode, Jump { id, position: 4 })?.unwrap();
+    assert_eq!(last.id, 5);
+    let last = act(&mut db, 2, mode, Answer { id: 5, choice: 1 })?.unwrap();
+    assert_eq!(last.pending, Some(1));
+    assert_eq!(answer_sheet(&db, 2, mode)?, [0, 0, 0, 1]);
+    assert_eq!(db.query_row("SELECT count(*) FROM rounds", [], |r| r.get::<_, i64>(0))?, 2);
+    assert_eq!(act(&mut db, 2, mode, Open)?.unwrap().position, 4);
+    import(&mut db, "不连续", &[sample(), sample()])?;
+    db.execute("UPDATE questions SET id=99 WHERE id=7", [])?;
+    let id = act(&mut db, 3, mode, Open)?.unwrap().id;
+    assert_eq!(act(&mut db, 3, mode, Jump { id, position: 2 })?.unwrap().id, 99);
+    assert_eq!(answer_sheet(&db, 3, mode)?, [0, 0]);
+    Ok(())
+}
+
+#[test]
+fn sheet_tracks_committed_answers_and_resets_between_rounds() -> Result<()> {
+    let mut store = crate::Store::open(":memory:")?;
+    let judge = Question { kind: "判断题".into(), ..sample() };
+    store.import("状态", &[sample(), judge])?;
+    let mode = "ordered";
+    let first = store.practice(1, mode, Open)?.unwrap();
+    assert_eq!(first.stem.as_deref(), Some("测试"));
+    assert_eq!(store.answer_sheet(1, mode)?, [0, 8]);
+    let id = first.id;
+    assert!(store.practice(1, mode, Answer { id, choice: 3 }).is_err());
+    assert_eq!(store.answer_sheet(1, mode)?, [0, 8]);
+    let result = store.practice(1, mode, Answer { id, choice: 0 })?.unwrap();
+    let json = serde_json::to_value(result).unwrap();
+    assert!(json.get("stem").is_none() && json.get("choices").is_none());
+    assert_eq!(json["answer"], 1);
+    assert_eq!(store.answer_sheet(1, mode)?, [2, 8]);
+    let last = store.practice(1, mode, Jump { id, position: 2 })?.unwrap();
+    assert!(last.choices.is_some());
+    let id = last.id;
+    store.practice(1, mode, Answer { id, choice: 1 })?;
+    assert_eq!(store.answer_sheet(1, mode)?, [2, 9]);
+    store.practice(1, mode, Finish { id })?;
+    assert!(store.answer_sheet(1, mode)?.is_empty());
+    store.practice(1, "wrong", Open)?;
+    assert_eq!(store.answer_sheet(1, "wrong")?, [0]);
+    store.remove(1, "状态")?;
+    assert!(store.answer_sheet(1, "wrong")?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn sheet_refreshes_after_another_connection_answers() -> Result<()> {
+    let path = std::env::temp_dir().join(format!("sheet-{}.sqlite", std::process::id()));
+    {
+        let mut a = crate::Store::open(&path)?;
+        a.import("练习", &[sample()])?;
+        let id = a.practice(1, "ordered", Open)?.unwrap().id;
+        let mut b = crate::Store::open(&path)?;
+        assert_eq!(a.answer_sheet(1, "ordered")?, [0]);
+        b.practice(1, "ordered", Answer { id, choice: 1 })?;
+        assert_eq!(a.answer_sheet(1, "ordered")?, [1]);
+    }
+    std::fs::remove_file(path).unwrap();
+    Ok(())
+}
+
+#[test]
 fn independent_banks_and_atomic_import() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     migrate(&mut db)?;
@@ -90,15 +164,15 @@ fn favorite_writes_only_affect_the_current_question() -> Result<()> {
     let id = act(&mut db, 1, mode, Open)?.unwrap().id;
     set_favorite(&db, 1, mode, id, true)?;
     set_favorite(&db, 1, mode, id, true)?;
-    assert!(current(&db, 1, mode)?.favorite);
+    assert!(current(&db, 1, mode, true)?.favorite);
     let next = act(&mut db, 1, mode, Jump { id, position: 2 })?.unwrap();
     assert!(set_favorite(&db, 1, mode, id, false).is_err());
     assert!(!next.favorite);
     let round = act(&mut db, 1, "favorites", Open)?.unwrap();
     assert_eq!((round.id, round.total), (id, 1));
     set_favorite(&db, 1, "favorites", id, false)?;
-    assert!(!current(&db, 1, "favorites")?.favorite);
-    assert_eq!(current(&db, 1, mode)?.position, 2);
+    assert!(!current(&db, 1, "favorites", true)?.favorite);
+    assert_eq!(current(&db, 1, mode, true)?.position, 2);
     let stats = &overview(&db)?[0];
     assert_eq!((stats.favorites, stats.today, stats.done), (0, 0, 0));
     Ok(())
@@ -117,7 +191,7 @@ fn jumps_preserve_gaps_and_only_submissions_count() -> Result<()> {
     let last = act(&mut db, 1, mode, Jump { id, position: 3 })?.unwrap();
     assert_eq!((last.position, last.answered, last.answer), (3, 0, None));
     assert!(act(&mut db, 1, mode, Jump { id, position: 2 }).is_err());
-    assert_eq!(current(&db, 1, mode)?.position, 3);
+    assert_eq!(current(&db, 1, mode, true)?.position, 3);
     assert!(act(&mut db, 1, mode, Answer { id, choice: 1 }).is_err());
     let id = last.id;
     act(&mut db, 1, mode, Answer { id, choice: 0 })?;
@@ -126,15 +200,9 @@ fn jumps_preserve_gaps_and_only_submissions_count() -> Result<()> {
     let id = act(&mut db, 1, mode, Jump { id, position: 1 })?.unwrap().id;
     let first = act(&mut db, 1, mode, Answer { id, choice: 1 })?.unwrap();
     assert_eq!((first.answered, first.correct, first.pending), (2, None, Some(2)));
-    assert_eq!(answer_sheet(&db, 1, mode)?, vec![
-        SheetItem { kind: "单选题".into(), correct: Some(true) },
-        SheetItem { kind: "多选题".into(), correct: None },
-        SheetItem { kind: "判断题".into(), correct: Some(false) },
-    ]);
+    assert_eq!(answer_sheet(&db, 1, mode)?, [1, 4, 10]);
     act(&mut db, 1, "wrong", Open)?;
-    assert_eq!(answer_sheet(&db, 1, "wrong")?, vec![
-        SheetItem { kind: "判断题".into(), correct: None },
-    ]);
+    assert_eq!(answer_sheet(&db, 1, "wrong")?, [8]);
     let id = act(&mut db, 1, mode, Jump { id, position: 2 })?.unwrap().id;
     let last = act(&mut db, 1, mode, Answer { id, choice: 1 })?.unwrap();
     assert_eq!((last.answered, last.correct, last.pending), (3, Some(1), None));
@@ -218,7 +286,8 @@ fn answers_are_atomic_and_resume_survives_reopening() -> Result<()> {
         assert!(act(&mut db, 1, "wrong", Finish { id })?.is_none());
         assert!(act(&mut db, 1, "wrong", Open)?.is_none());
         assert_eq!(act(&mut db, 1, "favorites", Open)?.unwrap().id, id);
-        assert_eq!(overview(&db)?[0].correct, 1);
+        let s = &overview(&db)?[0];
+        assert_eq!((s.done, s.wrong, s.today, s.correct, s.favorites), (1, 0, 2, 1, 1));
     }
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(dir).unwrap();
@@ -230,9 +299,11 @@ fn upgrade_preserves_gaps_scores_and_mode_isolation() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     db.execute_batch(include_str!("../init.sql"))?;
     db.execute_batch(include_str!("../v2.sql"))?;
-    import(&mut db, "旧题库", &[sample(), sample(), sample()])?;
     db.execute_batch(
-        "INSERT INTO rounds(bank,mode,position,question,choice,active) VALUES
+        "INSERT INTO banks VALUES(1,'旧题库');
+         INSERT INTO questions(bank,stem,choices,answer,explanation)
+             SELECT 1,'测试','[1,2]',1,'' FROM (VALUES(1),(2),(3));
+         INSERT INTO rounds(bank,mode,position,question,choice,active) VALUES
          (1,'ordered',1,1,0,0), (1,'ordered',2,2,NULL,1), (1,'ordered',3,3,1,0),
          (1,'favorites',1,3,1,1);",
     )?;
@@ -241,14 +312,14 @@ fn upgrade_preserves_gaps_scores_and_mode_isolation() -> Result<()> {
     let before = act(&mut db, 1, "ordered", Open)?.unwrap();
     assert_eq!(before.pending, Some(2));
     assert_eq!((before.position, before.answered, before.correct), (2, 2, None));
-    assert_eq!(current(&db, 1, "favorites")?.correct, Some(1));
+    assert_eq!(current(&db, 1, "favorites", true)?.correct, Some(1));
     let action = || Answer { id: 2, choice: 1 };
     let after = act(&mut db, 1, "ordered", action())?.unwrap();
     assert_eq!((after.total, after.answered, after.correct, after.pending), (3, 3, Some(2), None));
     assert!(act(&mut db, 1, "ordered", action()).is_err());
     assert_eq!(overview(&db)?[0].today, 1);
     assert!(act(&mut db, 1, "favorites", Open)?.is_none());
-    assert_eq!(current(&db, 1, "ordered")?.correct, Some(2));
+    assert_eq!(current(&db, 1, "ordered", true)?.correct, Some(2));
     remove(&mut db, 1, "旧题库")?;
     import(&mut db, "新题库", &[sample()])?;
     let fresh = act(&mut db, 1, "ordered", Open)?.unwrap();
@@ -267,7 +338,7 @@ fn failed_progress_update_rolls_back_entire_answer() -> Result<()> {
          BEGIN SELECT RAISE(ABORT, 'write failed'); END;",
     )?;
     assert!(act(&mut db, 1, "ordered", Answer { id, choice: 0 }).is_err());
-    let card = current(&db, 1, "ordered")?;
+    let card = current(&db, 1, "ordered", true)?;
     assert_eq!((card.answered, card.choice), (0, None));
     let stats = &overview(&db)?[0];
     assert_eq!((stats.today, stats.wrong, stats.done), (0, 0, 0));

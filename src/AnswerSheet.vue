@@ -2,30 +2,33 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppDialog from './AppDialog.vue'
 import { questionKinds, type Kind } from './question'
-import { scale, type Card, type SheetItem } from './study'
+import { scale, type Card } from './study'
 
-const props = defineProps<{ card: Card, states: SheetItem[] }>()
+const props = defineProps<{ card: Card, states: Uint8Array }>()
 defineEmits<{ jump: [position: number], close: [] }>()
 const kind = ref<Kind | ''>('')
 const active = ref('全部')
-const items = computed(() => props.states.map(({ kind, correct }, i) => ({
-  number: i + 1, kind,
-  status: correct === null ? '未答' : correct ? '答对' : '答错',
-})))
+const statuses = ['未答', '答对', '答错']
+const status = (number: number) => statuses[props.states[number - 1] & 3]
 const sections = computed(() => {
-  const groups = new Map(questionKinds.map(name => [name, [] as typeof items.value]))
-  for (const item of items.value) groups.get(item.kind)?.push(item)
-  return Array.from(groups, ([name, items]) => ({ name, items })).filter(group => group.items.length)
+  const groups = questionKinds.map(name => ({ name, items: [] as number[], correct: 0, answered: 0 }))
+  const bytes = props.states
+  for (let i = 0; i < bytes.length; i++) {
+    const group = groups[bytes[i] >> 2]
+    group.items.push(i + 1)
+    if (bytes[i] & 3) group.answered++
+    if ((bytes[i] & 3) === 1) group.correct++
+  }
+  return groups.filter(group => group.items.length)
 })
 const grouped = computed(() => !kind.value && sections.value.length > 1)
-const byKind = computed(() => !kind.value ? items.value :
-  sections.value.find(section => section.name === kind.value)?.items ?? items.value)
 const stats = computed(() => {
-  const total = byKind.value.length
-  let correct = 0, answered = 0
-  for (const item of byKind.value) {
-    if (item.status !== '未答') answered++
-    if (item.status === '答对') correct++
+  let total = 0, correct = 0, answered = 0
+  for (const group of sections.value) {
+    if (kind.value && group.name !== kind.value) continue
+    total += group.items.length
+    answered += group.answered
+    correct += group.correct
   }
   return { total, correct, answered }
 })
@@ -43,7 +46,7 @@ const gridHeight = (count:number) => Math.ceil(count / columns) * rowRem
 const maxHeightRem = headingRem + 7 * rowRem
 // Keep the dialog stable as the filters change, even with a short list.
 const fullHeight = computed(() => sections.value.length > 1 ? sections.value.reduce((sum, group) =>
-  sum + gapRem + headingRem + gridHeight(group.items.length), -gapRem) : gridHeight(items.value.length))
+  sum + gapRem + headingRem + gridHeight(group.items.length), -gapRem) : gridHeight(props.states.length))
 
 // Offsets include the heading and each group's partially filled final row.
 const layout = computed(() => {
@@ -51,12 +54,15 @@ const layout = computed(() => {
   let top = 0, current = -1
   for (const section of sections.value) {
     if (kind.value && section.name !== kind.value) continue
-    const matches = active.value === '全部' ? section.items :
-      section.items.filter(item => item.status === active.value)
+    const filter = active.value
+    const bytes = props.states
+    const wanted = statuses.indexOf(filter)
+    const matches = wanted < 0 ? section.items :
+      section.items.filter(number => (bytes[number - 1] & 3) === wanted)
     if (!matches.length) continue
     if (groups.length) top += gapRem
     if (grouped.value) top += headingRem
-    const index = matches.findIndex(item => item.number === props.card.position)
+    const index = matches.indexOf(props.card.position)
     if (index >= 0) current = top + (Math.floor(index / columns) + .5) * rowRem
     const height = gridHeight(matches.length)
     groups.push({ name:section.name, matches, top, height })
@@ -71,7 +77,8 @@ const viewportRem = ref(maxHeightRem)
 const visible = computed(() => layout.value.groups.map(group => {
   const first = Math.max(0, Math.floor((scrollRem.value - group.top) / rowRem) - 3)
   const last = Math.ceil((scrollRem.value + viewportRem.value - group.top) / rowRem) + 3
-  const buttons = last > first ? group.matches.slice(first * columns, last * columns) : []
+  const buttons = last > first ? group.matches.slice(first * columns, last * columns)
+    .map(number => ({ number, kind: group.name, status: status(number) })) : []
   return { ...group, buttons, offset: buttons.length ? first * rowRem : 0 }
 }))
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize)

@@ -1,15 +1,11 @@
-import { invoke } from '@tauri-apps/api/core'
-import { ref, watch } from 'vue'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { ref, shallowRef } from 'vue'
 import type { Kind } from './question'
 
 export const modes = {
   ordered: '顺序练习', random: '随机练习', wrong: '错题重练', favorites: '我的收藏',
 }
 export type Mode = keyof typeof modes
-export interface SheetItem {
-  kind: Kind
-  correct: boolean | null
-}
 export interface Card {
   id: number
   correct: number | null
@@ -38,33 +34,65 @@ export interface Summary {
   correct: number
   resume: boolean
 }
+export const banks = shallowRef<Summary[]>([])
+let loaded = false
+export async function loadBanks(refresh = true) {
+  if (loaded && !refresh) return
+  banks.value = await invoke<Summary[]>('overview')
+  loaded = true
+}
 export const error = ref('')
-function setting(key: string) {
-  try { return localStorage.getItem(key) }
-  catch { return null }
-}
-function save(key: string, value: number | boolean) {
-  try { localStorage.setItem(key, String(value)) }
-  catch { error.value = '设置仅在本次使用中生效' }
-}
 export const scale = ref<number | null>(null)
-export const autoNext = ref(setting('autoNext') === 'true')
+export const autoNext = ref(false)
 export const maxDelay = 3
-const savedDelay = Number(setting('autoNextDelay') ?? 0.8)
-export const autoNextDelay = ref(Number.isFinite(savedDelay) && savedDelay >= 0 ? Math.min(savedDelay, maxDelay) : 0.8)
-watch(autoNextDelay, seconds => save('autoNextDelay', seconds))
+export const autoNextDelay = ref(0.8)
+type Preferences = [autoNext: boolean, delayTenths: number, scale: number]
+let savedScale = 100
+let ready = false
+let saving = Promise.resolve()
+
+// Each portable copy has its own SQLite file. Read the old WebView keys only once.
+function legacySettings(): Preferences {
+  try {
+    const delay = Number(localStorage.getItem('autoNextDelay') ?? 0.8)
+    const percent = import.meta.env.DESKTOP ? Number(localStorage.getItem('scale')) : 100
+    return [
+      localStorage.getItem('autoNext') === 'true',
+      Number.isFinite(delay) && delay >= 0 ? Math.round(Math.min(delay, maxDelay) * 10) : 8,
+      Number.isSafeInteger(percent) && percent > 0 ? Math.min(150, percent) : 100,
+    ]
+  } catch { return [false, 8, 100] }
+}
+export async function initSettings() {
+  if (!isTauri()) return
+  try {
+    const stored = await invoke<Preferences | null>('preferences', { value: null })
+    const [next, delay, percent] = stored ?? legacySettings()
+    autoNext.value = next
+    autoNextDelay.value = delay / 10
+    savedScale = percent
+    ready = true
+    if (!stored) saveSettings()
+  } catch { error.value = '读取设置失败，本次使用默认设置' }
+}
+export function saveSettings() {
+  if (!ready) return
+  const value: Preferences = [autoNext.value, Math.round(autoNextDelay.value * 10), savedScale]
+  saving = saving.then(async () => { await invoke('preferences', { value }) })
+    .catch(() => { error.value = '设置仅在本次使用中生效' })
+}
 export function toggleAutoNext() {
   autoNext.value = !autoNext.value
-  save('autoNext', autoNext.value)
+  saveSettings()
 }
-export async function resize(percent = Number(setting('scale'))) {
+export async function resize(percent = savedScale) {
   try {
-    percent = Number.isSafeInteger(percent) && percent > 0 ? Math.min(150, percent) : 100
-    scale.value = await invoke<number | null>('window_scale', { percent, initial: scale.value === null })
-    if (scale.value) {
-      save('scale', scale.value)
-      document.documentElement.style.fontSize = (16 * scale.value / 100) + 'px'
-      document.documentElement.classList.add('desktop')
+    const initial = scale.value === null
+    scale.value = await invoke<number>('window_scale', { percent, initial })
+    if (!initial && scale.value !== savedScale) {
+      savedScale = scale.value
+      saveSettings()
     }
+    document.documentElement.style.fontSize = (16 * scale.value / 100) + 'px'
   } catch { error.value = '窗口调整失败' }
 }

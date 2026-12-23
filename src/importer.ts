@@ -1,8 +1,8 @@
-import { delimited } from './delimited'
-import { unzipSync } from 'fflate'
-import { detect, type Table } from './tables'
+import { review, type Page } from './recognition'
+import { invoke } from '@tauri-apps/api/core'
+import type { Table } from './tables'
 
-export interface Source { tables:Table[]; text:string; notice?:string }
+export interface Source { tables:Table[]; text:boolean; notice?:string }
 function decode(bytes:Uint8Array) {
   if (bytes[0]===0xff && bytes[1]===0xfe) return new TextDecoder('utf-16le').decode(bytes)
   if (bytes[0]===0xfe && bytes[1]===0xff) return new TextDecoder('utf-16be').decode(bytes)
@@ -64,7 +64,7 @@ function listPrefix(bytes?:Uint8Array) {
   }
 }
 
-function word(files:Record<string,Uint8Array>):Source {
+function word(files:Record<string,Uint8Array>) {
   if (!files['word/document.xml']) throw Error('缺少 Word 正文，请另存为 .docx')
   const doc=xml(files['word/document.xml'])
   const body=all(doc,'body')[0]
@@ -82,70 +82,45 @@ function word(files:Record<string,Uint8Array>):Source {
     }
     return prefix(p,s.trim())
   }
-  const tables:Table[]=[], lines:string[]=[]
-  // Content controls may wrap whole paragraphs or tables; never read their cells twice.
+  const paragraphs:string[]=[], tables:string[][][]=[]
+  let lines:string[]=[]
   for (const el of Array.from(body.querySelectorAll('p, tbl'))) {
     if (el.namespaceURI!==body.namespaceURI || el.parentElement?.closest('tbl, p, del')) continue
     if (el.localName==='p') lines.push(paragraph(el))
     if (el.localName!=='tbl') continue
-    const rows=all(el,'tr').map(tr=>all(tr,'tc').map(td=>all(td,'p').map(paragraph).join('\n').trim()))
-    const table={name:'表格 '+(tables.length+1),rows}
-    if (detect(table).score>=5) tables.push(table)
-    else lines.push(...rows.map(row=>row.join(' ')))
+    paragraphs.push(lines.join('\n'))
+    lines=[]
+    tables.push(all(el,'tr').map(tr=>all(tr,'tc').map(td=>all(td,'p').map(paragraph).join('\n').trim())))
   }
-  return {text:lines.join('\n').trim(),tables,notice:all(doc,'drawing').length || all(doc,'pict').length
-    ? '文档含图片，本次只读取文字，请核对图示题。' : ''}
+  paragraphs.push(lines.join('\n'))
+  return {paragraphs,tables,images:!!(all(doc,'drawing').length || all(doc,'pict').length)}
 }
 
-export function pasted(text:string):Source {
-  if (text.length>8000000) throw Error('内容过长，请拆分后识别')
-  if (text.includes('\t')) {
-    let rows:string[][]
-    try { rows=delimited(text,'\t') }
-    catch (e) {
-      // A tab in a prose paragraph need not start a quoted spreadsheet cell.
-      if (text.split('\n',1)[0].includes('\t')) throw e
-      return {tables:[],text}
-    }
-    const table={name:'表格',rows}
-    const filled=rows.filter(row=>row.some(Boolean))
-    const rectangular=filled.length>=2 && filled[0].length>=3 &&
-      filled.every(row=>row.length===filled[0].length && row.filter(Boolean).length>=2 &&
-        !row.some(cell=>/(?:答案|解析)\s*[:：】\]]/.test(cell)))
-    if (detect(table).score>=5 || rectangular) return {tables:[table],text:''}
+// Only DOCX needs the platform XML parser. All other formats stay in Rust.
+export async function pickSource(paste?:string) {
+  type Packet=ArrayBuffer|number[]
+  function ready(bytes:Packet) {
+    const data=Array.isArray(bytes) ? Uint8Array.from(bytes) : bytes
+    const [name,source,revision,page]=JSON.parse(new TextDecoder().decode(data)) as [string,Source,number,Page]
+    return {name,source,initial:review([revision,page])}
   }
-  return {tables:[],text}
-}
-
-export async function readSource(file:File):Promise<Source> {
-  if (file.size>10*1024*1024) throw Error('文件超过 10 MB，请拆分后导入')
-  if (!file.size) throw Error('文件为空')
-  const bytes=new Uint8Array(await file.arrayBuffer())
-  const ext=file.name.split('.').pop()?.toLowerCase()
-  if (ext==='txt') return pasted(decode(bytes))
-  if (ext==='csv') {
-    const content=decode(bytes)
-    const hint=content.match(/^sep=([,;\t])(?:\r\n?|\n)/i)
-    const rows=hint ? delimited(content.slice(hint[0].length),hint[1]) : delimited(content)
-    return {tables:[{name:'CSV',rows}],text:''}
+  const result=await invoke<Packet | null>('open_source',{paste})
+  if (!result) return
+  const buffer=result instanceof ArrayBuffer ? result : Uint8Array.from(result).buffer
+  const view=new DataView(buffer)
+  if (view.getUint8(0)!==0) return ready(buffer)
+  let pos=1
+  function field() {
+    const size=view.getUint32(pos,true)
+    pos+=4
+    const data=new Uint8Array(buffer,pos,size)
+    pos+=size
+    return data
   }
-  const zip=bytes[0]===80 && bytes[1]===75
-  if (zip) {
-    let size=0
-    const files=unzipSync(bytes,{filter:f=>{
-      size+=f.originalSize
-      if (size>80*1024*1024) throw Error('文档解压后过大，请拆分文件')
-      return ['word/document.xml','word/numbering.xml'].includes(f.name)
-    }})
-    if (files['word/document.xml']) return word(files)
-  }
-  if (ext==='doc' || ext==='docx') {
-    try { return {text:(await import('./office')).legacyText(bytes),tables:[]} }
-    catch { throw Error('无法读取该 Word 文件，请另存为 .docx 或复制正文粘贴识别') }
-  }
-  if (ext==='xls' || ext==='xlsx') {
-    try { return {tables:(await import('./office')).sheets(bytes),text:''} }
-    catch { throw Error('无法读取表格，请检查文件范围、格式或加密状态，也可以复制粘贴表格') }
-  }
-  throw Error('请选择 Excel、Word、CSV 或 TXT 文件')
+  const name=decode(field())
+  const document=field(), numbering=field()
+  const files:Record<string,Uint8Array>={'word/document.xml':document}
+  if (numbering.length) files['word/numbering.xml']=numbering
+  const doc=ready(await invoke<Packet>('open_source',{word:word(files)}))
+  return {...doc,name}
 }

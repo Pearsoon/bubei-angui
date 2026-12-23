@@ -3,7 +3,9 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
 import Home from './Home.vue'
 import Practice from './Practice.vue'
+import { initSettings } from './study'
 import './style.css'
+import 'platform.css'
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -16,4 +18,4 @@ const router = createRouter({
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
-createApp(App).use(router).mount('#app')
+void initSettings().then(() => createApp(App).use(router).mount('#app'))

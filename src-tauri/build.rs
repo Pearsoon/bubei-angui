@@ -1,4 +1,8 @@
 fn main() {
+    // Android API 23+ supports packed relocations; our minimum is API 26.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,--pack-dyn-relocs=android");
+    }
     // Older GNU windres cannot read a UTF-8 path in a resource file.
     println!("cargo:rerun-if-env-changed=BUBEI_WIN_ICON");
     let mut attrs = tauri_build::Attributes::new();

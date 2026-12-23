@@ -1,10 +1,9 @@
 {
-  "app": {
-    "windows": [{ "label": "main", "title": "不背安规", "fullscreen": false }]
+  "build": {
+    "beforeDevCommand": "npm run dev:android",
+    "beforeBuildCommand": "npm run build -- --mode android",
+    "frontendDist": "../dist/android"
   },
-  "bundle": {
-    "android": {
-      "minSdkVersion": 26
-    }
-  }
+  "app": { "windows": [{ "label": "main", "title": "不背安规", "fullscreen": false }] },
+  "bundle": { "android": { "minSdkVersion": 26 } }
 }

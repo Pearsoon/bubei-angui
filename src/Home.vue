@@ -6,14 +6,14 @@ import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
   ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check,
 } from '@lucide/vue'
-import { autoNext, autoNextDelay, error, maxDelay, resize, scale, toggleAutoNext, type Summary } from './study'
+import { autoNext, autoNextDelay, banks, error, loadBanks, maxDelay, resize, saveSettings, scale, toggleAutoNext, type Summary } from './study'
 import AppDialog from './AppDialog.vue'
 import StudyNumbers from './StudyNumbers.vue'
 import { version } from '../package.json'
 
 const router = useRouter()
+const desktop = !!import.meta.env.DESKTOP
 const route = useRoute()
-const banks = shallowRef<Summary[]>([])
 const stats = computed<Summary | undefined>(()=>banks.value[0])
 const working = ref(false)
 const removing = ref<Summary>()
@@ -72,7 +72,7 @@ async function load() {
   // Claim this day before awaiting SQLite so rapid tab switches share the refresh.
   loadedDay = new Date().toDateString()
   try {
-    banks.value = await invoke<Summary[]>('overview')
+    await loadBanks()
     loadError.value = ''
   } catch {
     loadError.value = isTauri() ? '未能打开本地题库' : '请从桌面或手机应用打开本地题库'
@@ -187,7 +187,7 @@ onUnmounted(() => {
         <section class="advance-detail">
           <label v-if="autoNext" class="delay">
             跳转时间<strong aria-hidden="true">{{ delayText }}</strong>
-            <input v-model.number="autoNextDelay" type="range" min="0" :max="maxDelay" step="0.1"
+            <input v-model.number="autoNextDelay" type="range" min="0" :max="maxDelay" step="0.1" @change="saveSettings"
               :aria-valuetext="delayText" :style="{ '--fill': autoNextDelay / maxDelay * 100 + '%' }">
             <small aria-hidden="true"><span v-for="n in maxDelay + 1" :key="n">{{ n - 1 }} 秒</span></small>
           </label>
@@ -205,7 +205,7 @@ onUnmounted(() => {
           <RouterLink class="row" :to="'/practice/'+stats.id+'/favorites'"><Bookmark class="favorites"/>收藏夹<small>{{stats.favorites}} 题</small><ChevronRight /></RouterLink>
         </div>
       </section>
-      <section v-if="scale">
+      <section v-if="desktop && scale">
         <h2>显示</h2>
         <div class="sheet">
           <div class="row">窗口缩放

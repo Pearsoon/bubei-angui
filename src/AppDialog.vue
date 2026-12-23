@@ -41,7 +41,7 @@ onMounted(() => dialog.value?.showModal())
   box-shadow:0 .75rem 3rem #16254c1a; font-variant-numeric:tabular-nums;
 }
 .panel[open] { display:flex; flex-direction:column }
-.panel::backdrop { background:#111c384d; backdrop-filter:blur(3px) }
+.panel::backdrop { background:#111c3859 }
 header { flex:none; height:2.75rem; justify-content:space-between; margin-bottom:.5rem }
 h2 { margin:0; font-size:1.2rem }
 h2:only-child { margin-inline:auto }

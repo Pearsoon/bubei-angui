@@ -6,27 +6,29 @@ import { ArrowRight, Bookmark, Check, ChevronLeft, LayoutGrid, X } from '@lucide
 import AnswerSheet from './AnswerSheet.vue'
 import StudyNumbers from './StudyNumbers.vue'
 import { answerLetters, includesChoice, labels } from './question'
-import { autoNext, autoNextDelay, error, modes, type Action, type Card, type Mode, type SheetItem } from './study'
+import { autoNext, autoNextDelay, error, modes, type Action, type Card, type Mode } from './study'
 
 const bank = Number(useRoute().params.bank)
 const mode = useRoute().params.mode as Mode
-const card = ref<Card | null>(null)
-const finished = ref<Card>()
+const card = shallowRef<Card | null>(null)
+const finished = shallowRef<Card>()
 const busy = ref(false)
 const message = ref('')
-const choices = computed<string[]>(() => card.value ? JSON.parse(card.value.choices) : [])
+const choiceText = computed(() => card.value?.choices)
+const choices = computed<string[]>(() => choiceText.value ? JSON.parse(choiceText.value) : [])
 const multi = computed(()=>card.value?.kind === '多选题')
 const selected = ref(0)
 const drafts = new Map<number, number>()
-const sheet = shallowRef<SheetItem[]>()
+const sheet = shallowRef<Uint8Array>()
 const favoriteWrite = shallowRef<Promise<void>>()
 function toggleFavorite() {
   const current = card.value
   if (!current || busy.value || favoriteWrite.value) return
-  current.favorite = !current.favorite
-  favoriteWrite.value = invoke<void>('set_favorite', { bank, mode, id: current.id, favorite: current.favorite })
+  const favorite = !current.favorite
+  card.value = { ...current, favorite }
+  favoriteWrite.value = invoke<void>('set_favorite', { bank, mode, id: current.id, favorite })
     .catch(() => {
-      current.favorite = !current.favorite
+      card.value = current
       error.value = '收藏状态未保存，请重试'
     })
     .finally(() => { favoriteWrite.value = undefined })
@@ -59,8 +61,9 @@ async function showSheet() {
   stopAutoNext()
   busy.value = true
   try {
-    const states = await invoke<SheetItem[]>('answer_sheet', { bank, mode })
-    if (states.length !== card.value.total) throw new Error()
+    const data = await invoke<ArrayBuffer | number[]>('answer_sheet', { bank, mode })
+    const states = new Uint8Array(data)
+    if (states.length !== card.value.total || states.some(n => n > 10 || (n & 3) === 3)) throw new Error()
     sheet.value = states
   } catch { error.value = '答题卡读取失败，请重试' }
   finally { busy.value = false }
@@ -88,7 +91,13 @@ async function perform(action: Action) {
     // SQLite only accepts a bookmark for the active question. Commit it before moving.
     if (favoriteWrite.value) await favoriteWrite.value
     const previous = card.value
-    card.value = await invoke<Card | null>('practice', { bank, mode, action })
+    if (action.type === 'answer') {
+      if (!previous || previous.id !== action.id) return
+      const result = await invoke<Omit<Card, 'stem' | 'choices'>>('practice', { bank, mode, action })
+      card.value = { ...previous, ...result }
+    } else {
+      card.value = await invoke<Card | null>('practice', { bank, mode, action })
+    }
     if (action.type === 'answer' && card.value) {
       drafts.delete(action.id)
       if (autoNext.value && !document.hidden && body.value && card.value.answer === action.choice &&
