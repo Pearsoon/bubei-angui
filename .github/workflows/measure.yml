@@ -36,6 +36,8 @@ jobs:
           gh run download 51264531263 -n android-arm64-test -D candidate
       - name: Compare launch, PSS and installed files
         run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb get-state
           pkg=app.bubei.angui
           for apk in baseline/*arm64.apk candidate/*arm64.apk candidate/*compressed.apk; do
             adb install --no-streaming "$apk"
