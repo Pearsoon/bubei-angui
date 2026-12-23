@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { goBack } from './navigation'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
 import { pickSource, type Source } from './importer'
@@ -123,7 +124,7 @@ function setStep(mapping:boolean) {
   if (content.value) content.value.scrollTop=0
 }
 function back() {
-  if (!source.value) return router.replace('/banks')
+  if (!source.value) return goBack(router)
   if (!showColumns.value) return reset()
   setHeader(appliedMapping?.header ?? table.value?.header, appliedMapping?.columns)
   setStep(false)
@@ -224,7 +225,7 @@ async function save() {
     return
   }
   finally { busy.value=false; saving.value=false }
-  await router.replace('/')
+  await goBack(router)
 }
 </script>
 <template>

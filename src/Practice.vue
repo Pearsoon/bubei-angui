@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
+import { goBack } from './navigation'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowRight, Bookmark, Check, ChevronLeft, LayoutGrid, X } from '@lucide/vue'
 import AnswerSheet from './AnswerSheet.vue'
@@ -150,7 +151,7 @@ onMounted(() => {
 
 <template>
   <header class="bar">
-    <RouterLink to="/" replace aria-label="返回首页"><ChevronLeft /></RouterLink>
+    <button aria-label="返回" @click="goBack($router)"><ChevronLeft /></button>
     {{modes[mode]}}
     <button v-if="card && !finished" :class="{saved:card.favorite}" :aria-disabled="busy || !!favoriteWrite" :aria-pressed="card.favorite"
       aria-label="收藏题目" @click="toggleFavorite"><Bookmark /></button>
@@ -200,6 +201,6 @@ onMounted(() => {
     <img :src="finished ? '/correct.svg' : '/focus.svg'" alt="">
     <h1>{{message || '正在加载…'}}</h1>
     <StudyNumbers v-if="finished && finished.correct !== null" :count="finished.total" :correct="finished.correct" />
-    <RouterLink v-if="message" class="primary" replace to="/">返回首页</RouterLink>
+    <button v-if="message" class="primary" @click="goBack($router)">返回</button>
   </main>
 </template>

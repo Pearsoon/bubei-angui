@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { goBack } from './navigation'
 import { isTauri } from '@tauri-apps/api/core'
 import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
@@ -31,13 +32,12 @@ async function confirmRemoval(bank:Summary) {
 }
 async function select(bank:number) {
   if (working.value) return
-  const destination = route.query.from === 'me' ? '/me' : '/'
-  if (stats.value?.id === bank) return router.replace(destination)
+  if (stats.value?.id === bank) return goBack(router)
   working.value = true
   try {
     await dayRefresh
     await selectBank(bank)
-    if (route.name === 'banks') await router.replace(destination)
+    if (route.name === 'banks') await goBack(router)
   } catch { error.value = '无法切换题库，请重试' }
   finally { working.value = false; refreshDay() }
 }
@@ -197,7 +197,7 @@ onUnmounted(() => {
         <div><h1>不背安规</h1><p><ShieldCheck/>本地离线 · v{{version}}</p></div>
       </div>
       <section v-if="stats">
-        <h2>学习记录<RouterLink to="/banks?from=me" class="record-title" :title="stats.title"><span>{{stats.title}}</span><ChevronRight /></RouterLink></h2>
+        <h2>学习记录<RouterLink to="/banks" class="record-title" :title="stats.title"><span>{{stats.title}}</span><ChevronRight /></RouterLink></h2>
         <div class="sheet">
           <RouterLink class="row" :to="'/practice/'+stats.id+'/wrong'"><CircleX class="wrong"/>错题本<small>{{stats.wrong}} 题</small><ChevronRight /></RouterLink>
           <RouterLink class="row" :to="'/practice/'+stats.id+'/favorites'"><Bookmark class="favorites"/>收藏夹<small>{{stats.favorites}} 题</small><ChevronRight /></RouterLink>
