@@ -22,7 +22,7 @@ export interface Entry {
   warning?: string
 }
 
-interface Result { draft: Draft; key: number | null; issue: string; warning: string }
+export interface Result { draft: Draft; key: number | null; issue: string; warning: string }
 
 export function entry({draft,key,issue,warning}:Result):Entry {
   if (key===null) return {draft,issue}

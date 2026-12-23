@@ -135,7 +135,7 @@ function back() {
   }
   setStep(false)
 }
-async function parseEntries() {
+async function parseEntries(initial?:Entry[]) {
   failure.value=''
   if (appliedMapping && appliedMapping.headerIndex === headerIndex.value &&
       appliedMapping.columns.length === columns.value.length &&
@@ -145,7 +145,7 @@ async function parseEntries() {
   }
   busy.value=true
   try {
-    const parsed=await recognize(sheetIndex.value,table.value ? headerIndex.value : -1,table.value ? columns.value : [])
+    const parsed=initial ?? await recognize(sheetIndex.value,table.value ? headerIndex.value : -1,table.value ? columns.value : [])
     if (!parsed.length) throw Error('没有读到题目文字，扫描件请先转成文字')
     if (!await allowChange()) return
     showPage('all')
@@ -167,7 +167,7 @@ async function switchSheet(event: Event) {
   sheetIndex.value = next
   await chooseSheet()
 }
-function chooseSheet() {
+function chooseSheet(initial?:Entry[]) {
   customHeader.value=undefined
   appliedMapping=undefined
   edited.value=false
@@ -178,7 +178,7 @@ function chooseSheet() {
     suggestColumns()
     if (mappingError.value) return
   }
-  return parseEntries()
+  return parseEntries(initial)
 }
 async function loadSource() {
   if (busy.value) return
@@ -193,7 +193,7 @@ async function loadSource() {
     if (!data.tables.length && !data.text) throw Error('没有读到文字内容，请检查文件或直接粘贴题目')
     source.value=data
     sheetIndex.value=preferredSheet(data.tables,data.text)
-    await chooseSheet()
+    await chooseSheet(file.entries)
   } catch(e) { failure.value=e instanceof Error ? e.message : String(e) }
   finally { busy.value=false }
 }
@@ -346,7 +346,7 @@ async function save() {
   </main>
   <footer v-if="showColumns" class="import-footer">
     <p v-if="mappingError || failure" class="problem" role="alert">{{mappingError || failure}}</p>
-    <button class="primary" :disabled="busy || !!mappingError" @click="parseEntries">下一步：核对题目</button>
+    <button class="primary" :disabled="busy || !!mappingError" @click="parseEntries()">下一步：核对题目</button>
   </footer>
   <footer v-else-if="entries.length" class="import-footer">
     <p v-if="failure" class="problem" role="alert">{{failure}}</p>

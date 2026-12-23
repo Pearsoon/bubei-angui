@@ -69,6 +69,10 @@ impl Table {
 }
 
 impl Source {
+    pub fn has_tables(&self) -> bool {
+        !self.tables.is_empty()
+    }
+
     fn table(name: &str, rows: Vec<Vec<String>>) -> Self {
         Self { tables: vec![Table { name: name.into(), rows }], ..Self::default() }
     }
@@ -124,6 +128,25 @@ impl Source {
         }
     }
 
+    // No second WebView request when there is only one possible selection.
+    pub fn initial(&self) -> Result<(Preview<'_>, Option<Vec<Entry>>)> {
+        let view = self.preview();
+        let entries = match view.tables.as_slice() {
+            [] if view.text => Some(recognition::recognize_text(&self.text)?),
+            [only] if !view.text && only.header.score > 0 &&
+                self.tables[0].rows.len() <= crate::banks::MAX_QUESTIONS + 1 => {
+                let h = &only.header;
+                let columns: Vec<String> = h.columns.iter().zip(&h.samples)
+                    .map(|(&name, values)| if values.is_empty() { String::new() } else { name.into() })
+                    .collect();
+                // An ambiguous mapping still goes through the manual column UI.
+                self.recognize(0, h.row, &columns).ok()
+            }
+            _ => None,
+        };
+        Ok((view, entries))
+    }
+
     pub fn mapping(&self, sheet: usize, row: i32) -> Result<Mapping<'_>> {
         let table = self.tables.get(sheet).ok_or(INVALID)?;
         if !(-1..=49).contains(&row) { return Err(INVALID); }
@@ -166,7 +189,7 @@ pub fn read(name: &str, reader: impl Read) -> Result<Opened> {
             remaining = remaining.checked_sub(size).ok_or("文档解压后过大，请拆分文件")?;
         }
         if archive.file_names_raw().any(|file| file == b"word/document.xml") {
-            let mut out = Vec::new();
+            let mut out = vec![0]; // DOCX packet; other replies start with JSON '['.
             out.extend_from_slice(&(name.len() as u32).to_le_bytes());
             out.extend_from_slice(name.as_bytes());
             for path in ["word/document.xml", "word/numbering.xml"] {
@@ -438,6 +461,17 @@ mod tests {
         }
         let Opened::Ready(book) = read("a.XLSX", &include_bytes!("../../template.xlsx")[..]).unwrap() else { panic!() };
         assert_eq!(book.preview().tables[0].header.columns[1], "题干");
+    }
+
+    #[test]
+    fn initial_preview_respects_sparse_and_ambiguous_mappings() {
+        let source = Source::pasted("题目\t空列\t选项\t答案\n甲\t\tA.甲 B.乙\tB".into()).unwrap();
+        let (_,entries) = source.initial().unwrap();
+        assert_eq!(entries.unwrap()[0].key, Some(1));
+        let source = Source::pasted("题目\t答案\t正确答案\n甲\t对\t错".into()).unwrap();
+        assert!(source.initial().unwrap().1.is_none());
+        let source = Source::pasted("1. 乙（对）".into()).unwrap();
+        assert_eq!(source.initial().unwrap().1.unwrap()[0].key, Some(0));
     }
 
     #[test]

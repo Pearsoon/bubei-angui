@@ -1,3 +1,4 @@
+import { entry, type Result } from './recognition'
 import { invoke } from '@tauri-apps/api/core'
 import type { Table } from './tables'
 
@@ -97,16 +98,18 @@ function word(files:Record<string,Uint8Array>) {
 
 // Only DOCX needs the platform XML parser. All other formats stay in Rust.
 export async function pickSource(paste?:string) {
-  type Ready = [string,Source]
-  const result=await invoke<Ready | ArrayBuffer | number[] | null>('open_source',{paste})
-  if (!result) return
-  if (Array.isArray(result) && typeof result[0]==='string') {
-    const [name,source]=result as Ready
-    return {name,source}
+  type Packet=ArrayBuffer|number[]
+  function ready(bytes:Packet) {
+    const data=Array.isArray(bytes) ? Uint8Array.from(bytes) : bytes
+    const [name,source,rows]=JSON.parse(new TextDecoder().decode(data)) as [string,Source,Result[]|null]
+    return {name,source,entries:rows?.map(entry)}
   }
-  const buffer=result instanceof ArrayBuffer ? result : Uint8Array.from(result as number[]).buffer
+  const result=await invoke<Packet | null>('open_source',{paste})
+  if (!result) return
+  const buffer=result instanceof ArrayBuffer ? result : Uint8Array.from(result).buffer
   const view=new DataView(buffer)
-  let pos=0
+  if (view.getUint8(0)!==0) return ready(buffer)
+  let pos=1
   function field() {
     const size=view.getUint32(pos,true)
     pos+=4
@@ -118,6 +121,6 @@ export async function pickSource(paste?:string) {
   const document=field(), numbering=field()
   const files:Record<string,Uint8Array>={'word/document.xml':document}
   if (numbering.length) files['word/numbering.xml']=numbering
-  const [,source]=await invoke<Ready>('open_source',{word:word(files)})
-  return {name,source}
+  const doc=ready(await invoke<Packet>('open_source',{word:word(files)}))
+  return {...doc,name}
 }

@@ -33,10 +33,10 @@ test('取消选文件和粘贴内容走相同本机入口',async()=>{
   const source={tables:[table],text:false}
   globalThis.window={__TAURI_INTERNALS__:{invoke(name,{paste}){
     assert.equal(name,'open_source')
-    return paste ? ['粘贴题库',source] : null
+    return paste ? new TextEncoder().encode(JSON.stringify(['粘贴题库',source,null])).buffer : null
   }}}
   assert.equal(await pickSource(),undefined)
-  assert.deepEqual(await pickSource('表格'),{name:'粘贴题库',source})
+  assert.deepEqual(await pickSource('表格'),{name:'粘贴题库',source,entries:undefined})
 })
 
 test('识别只发送映射，兼容两端的原始字节返回，保留索引零和待修正记录',async()=>{

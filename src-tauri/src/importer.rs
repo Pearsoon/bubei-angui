@@ -26,8 +26,10 @@ pub async fn open_source(
                 Opened::Ready(data) => (name, data),
             }
         };
-        let reply = (name, source.preview()).body().map_err(|_| RETRY)?;
-        *slot.lock().map_err(|_| RETRY)? = Some(source);
+        let (view, entries) = source.initial()?;
+        let keep = source.has_tables();
+        let reply = encoded((name, view, entries))?;
+        *slot.lock().map_err(|_| RETRY)? = keep.then_some(source);
         Ok(reply)
     })).await
 }
@@ -51,11 +53,15 @@ pub async fn map_columns(session: State<'_, Session>, sheet: usize, row: i32) ->
 pub async fn recognize(session: State<'_, Session>, sheet: i32, row: i32, columns: Vec<String>) -> DbReply {
     session.with(move |source| {
         let entries = source.recognize(sheet, row, &columns)?;
-        match entries.body().map_err(|_| RETRY)? {
-            InvokeResponseBody::Json(data) => Ok(InvokeResponseBody::Raw(data.into_bytes())),
-            other => Ok(other),
-        }
+        encoded(entries)
     }).await
+}
+
+fn encoded(value: impl IpcResponse) -> DbReply {
+    match value.body().map_err(|_| RETRY)? {
+        InvokeResponseBody::Json(data) => Ok(InvokeResponseBody::Raw(data.into_bytes())),
+        other => Ok(other),
+    }
 }
 
 #[tauri::command]

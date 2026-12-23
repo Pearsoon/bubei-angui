@@ -131,6 +131,7 @@ pub fn detect_header(rows: &[Vec<String>]) -> Header {
 
 // A complete workbook is available locally. Sample even late, sparse columns and
 // rank sheets by populated fields, not by unused headings in a template.
+#[cfg(test)]
 pub(crate) fn profile(rows: &[Vec<String>]) -> Header {
     profile_at(rows, None)
 }
