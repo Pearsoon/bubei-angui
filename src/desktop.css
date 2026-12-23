@@ -1,4 +1,9 @@
 :root { --edge: 1rem }
+@media (hover:hover) {
+  .option:enabled:hover { border-color: var(--blue); background: #f6f8ff }
+  .shortcuts a:hover,.bankname:hover,.sheet a.row:hover,nav a:hover { color: var(--blue) }
+  .primary:enabled:hover,a.primary:hover { background: #304bdf }
+}
 .stepper { display:flex; align-items:center; margin-left:auto; gap:.2rem; color:var(--blue) }
 .stepper button { min-width: 2.35rem; height: 2.5rem; display: grid; place-items: center }
 .stepper button:nth-child(2) { min-width: 3.1rem; color: #172441; font-variant-numeric: tabular-nums }

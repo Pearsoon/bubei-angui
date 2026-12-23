@@ -167,7 +167,7 @@ onMounted(() => {
     </div>
     <main ref="questionPanel" class="question">
       <h1>{{card.stem}}</h1>
-      <button v-for="(choice,index) in choices" :key="index" class="option"
+      <button v-for="(choice,index) in choices" :key="card.id + ':' + index" class="option"
         :disabled="card.choice !== null" :aria-busy="busy"
         :aria-pressed="isMultiChoice ? contains(card.choice ?? selectionMask,index) : undefined"
         :class="{picked:isMultiChoice && card.choice === null && contains(selectionMask,index), correct:contains(card.answer,index),

@@ -18,7 +18,7 @@ export default defineConfig(({ mode }) => {
       host: host || 'localhost',
       hmr: host ? { host } : undefined,
       watch: { ignored: ['**/src-tauri/**', '**/.tools/**'] },
-      fs: { deny: ['.env', '.env.*', '*.{crt,pem,keystore,jks}', '**/.git/**', '**/.tools/**', '**/{backups,release,design}/**', '**/*.sqlite*'] }
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem,keystore,jks,p12,pass}', '**/.git/**', '**/.tools/**', '**/{backups,release,design}/**', '**/*.sqlite*'] }
     },
     build: {
       modulePreload: { polyfill: false },

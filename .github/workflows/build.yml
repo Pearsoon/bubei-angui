@@ -76,14 +76,16 @@ jobs:
       - name: Build and verify Android APK
         if: matrix.platform == 'android'
         env:
-          TEST_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         shell: bash
         run: |
-          if [[ -n "$TEST_KEYSTORE" ]]; then
-            mkdir -p .tools/android
-            printf '%s' "$TEST_KEYSTORE" | base64 --decode > .tools/android/debug.keystore
-          fi
-          unset TEST_KEYSTORE
+          : "${ANDROID_KEYSTORE_BASE64:?Missing release keystore}" "${ANDROID_KEYSTORE_PASSWORD:?Missing release password}"
+          mkdir -m 700 "$HOME/.bubei-angui"
+          trap 'rm -f "$HOME/.bubei-angui/release.p12" "$HOME/.bubei-angui/release.pass"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$HOME/.bubei-angui/release.p12"
+          printf '%s' "$ANDROID_KEYSTORE_PASSWORD" > "$HOME/.bubei-angui/release.pass"
+          unset ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD
           rustup target add aarch64-linux-android
           export NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
           log="$RUNNER_TEMP/android-build.log"

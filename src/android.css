@@ -1,4 +1,4 @@
-:root { --edge: 1.5rem; --bottom: env(safe-area-inset-bottom) }
+:root { --edge: 1.5rem; --bottom: env(safe-area-inset-bottom); touch-action: pan-x pan-y }
 #app { padding-top: env(safe-area-inset-top) }
 .home {
   --space: clamp(.45rem, calc(6vh - 2rem), 1.45rem);
