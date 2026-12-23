@@ -119,10 +119,8 @@ fn solve(d: &Draft, raw: &str) -> Result<(&'static str, i64), String> {
 }
 
 pub(super) fn check(mut d: Draft, other: &[&str], mut issue: String) -> Entry {
-    d.stem = d.stem.trim().into();
-    d.explanation = d.explanation.trim().into();
     d.kind = kind_of(&d.kind).to_owned();
-    for c in &mut d.choices {
+    for c in d.choices.iter_mut().chain([&mut d.stem, &mut d.explanation]) {
         if c.trim().len() != c.len() { *c = c.trim().to_owned(); }
     }
     while d.choices.last().is_some_and(String::is_empty) { d.choices.pop(); }

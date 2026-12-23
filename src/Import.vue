@@ -5,9 +5,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
 import { pickSource, type Source } from './importer'
 import { columnProblem, dataColumns, fieldName, fields, preferredSheet, type Header } from './tables'
-import { answerLetters, labels, questionKinds } from './question'
-import { changePage, editEntry, recognize, type Draft, type Entry, type Filter } from './recognition'
-import { scale } from './study'
+import { labels, questionKinds } from './question'
+import { changePage, recognize, type Draft, type Entry, type Filter } from './recognition'
+import { banks, loadBanks, scale } from './study'
 import AppDialog from './AppDialog.vue'
 
 const router = useRouter()
@@ -18,7 +18,7 @@ const notice = ref('')
 const failure = ref('')
 const busy = ref(false)
 const saving = ref(false)
-const bankTitles = ref<string[]>([])
+const bankTitles = computed(()=>new Set(banks.value.map(b=>b.title.toLowerCase())))
 const paste = ref(false)
 const raw = ref('')
 const source = shallowRef<Source>()
@@ -40,7 +40,7 @@ function applyReview(next:Review) {
   revision=next.revision
   review.value=next
 }
-const duplicate = computed(()=>bankTitles.value.includes(title.value.trim().toLowerCase()))
+const duplicate = computed(()=>bankTitles.value.has(title.value.trim().toLowerCase()))
 const filter=computed(()=>review.value?.filter || 'all')
 const page=computed(()=>review.value?.page || 0)
 const counts=computed(()=>questionKinds.map((kind,i)=>kind.slice(0,-1)+' '+review.value?.counts[i]).join('　'))
@@ -63,7 +63,7 @@ function respond(ok: boolean) {
 }
 onBeforeRouteLeave(() => !busy.value && allowChange())
 onMounted(async()=>{
-  try { bankTitles.value = (await invoke<string[]>('bank_titles')).map(name=>name.toLowerCase()) }
+  try { await loadBanks(false) }
   catch { failure.value = '未能读取本地题库' }
 })
 async function saveTemplate() {
@@ -199,9 +199,7 @@ async function loadSource() {
 }
 function openEditor(e:Entry) {
   editIndex.value=e.index
-  const {draft:d,question:q}=e
-  edit.value={...d,kind:q?.kind || d.kind,choices:[...(q?.choices || d.choices)],
-    answer:q ? answerLetters(q.kind,q.answer) : d.answer}
+  edit.value={...e.draft,choices:[...e.draft.choices]}
   editError.value=e.issue || ''
   nextTick(()=>dialog.value?.showModal())
 }
@@ -210,7 +208,7 @@ async function saveEdit() {
   busy.value=true
   try {
     const current=review.value
-    const next=await editEntry(current,editIndex.value,edit.value)
+    const next=await changePage(revision,current.filter,current.page,[editIndex.value,edit.value])
     applyReview(next)
     edited.value=true
     dialog.value?.close()
@@ -312,11 +310,11 @@ async function save() {
           <button @click="setStep(true)">手动选择列</button>
         </div>
         <article v-for="e in review.rows" :key="e.index">
-          <div class="import-line"><small>{{e.draft.source}} {{e.question?.kind || e.draft.kind}}</small>
+          <div class="import-line"><small>{{e.draft.source}} {{e.draft.kind}}</small>
             <button @click="openEditor(e)"><Pencil/>修改</button></div>
           <b>{{e.draft.stem || '（缺少题干）'}}</b>
-          <p v-for="(opt,j) in (e.question?.choices || e.draft.choices)" :key="j">{{labels[j]}}. {{opt}}</p>
-          <p class="key">答案：{{e.question ? answerLetters(e.question.kind,e.question.answer) : e.draft.answer || '未识别'}}</p>
+          <p v-for="(opt,j) in e.draft.choices" :key="j">{{labels[j]}}. {{opt}}</p>
+          <p class="key">答案：{{e.draft.answer || '未识别'}}</p>
           <p v-if="e.draft.explanation">解析：{{e.draft.explanation}}</p>
           <p v-if="e.issue" class="problem">{{e.issue}}</p><p v-if="e.warning" class="caution">{{e.warning}}</p>
         </article>

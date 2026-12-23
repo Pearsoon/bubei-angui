@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import type { Kind } from './question'
 
 export const modes = {
@@ -33,6 +33,13 @@ export interface Summary {
   today: number
   correct: number
   resume: boolean
+}
+export const banks = shallowRef<Summary[]>([])
+let loaded = false
+export async function loadBanks(refresh = true) {
+  if (loaded && !refresh) return
+  banks.value = await invoke<Summary[]>('overview')
+  loaded = true
 }
 export const error = ref('')
 export const scale = ref<number | null>(null)

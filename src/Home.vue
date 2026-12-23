@@ -6,7 +6,7 @@ import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
   ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check,
 } from '@lucide/vue'
-import { autoNext, autoNextDelay, error, maxDelay, resize, saveSettings, scale, toggleAutoNext, type Summary } from './study'
+import { autoNext, autoNextDelay, banks, error, loadBanks, maxDelay, resize, saveSettings, scale, toggleAutoNext, type Summary } from './study'
 import AppDialog from './AppDialog.vue'
 import StudyNumbers from './StudyNumbers.vue'
 import { version } from '../package.json'
@@ -14,7 +14,6 @@ import { version } from '../package.json'
 const router = useRouter()
 const desktop = !!import.meta.env.DESKTOP
 const route = useRoute()
-const banks = shallowRef<Summary[]>([])
 const stats = computed<Summary | undefined>(()=>banks.value[0])
 const working = ref(false)
 const removing = ref<Summary>()
@@ -73,7 +72,7 @@ async function load() {
   // Claim this day before awaiting SQLite so rapid tab switches share the refresh.
   loadedDay = new Date().toDateString()
   try {
-    banks.value = await invoke<Summary[]>('overview')
+    await loadBanks()
     loadError.value = ''
   } catch {
     loadError.value = isTauri() ? '未能打开本地题库' : '请从桌面或手机应用打开本地题库'

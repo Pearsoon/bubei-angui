@@ -116,7 +116,7 @@ impl Source {
             }
         }
         text.extend(lines);
-        source.text = text.join("\n").trim().into();
+        source.text = text.join("\n");
         if word.images { source.notice = "文档含图片，本次只读取文字，请核对图示题。"; }
         Ok(source)
     }

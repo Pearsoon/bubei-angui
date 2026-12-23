@@ -94,13 +94,11 @@ fn column(value: &str) -> &'static str {
     }
 }
 
-#[derive(Serialize)]
 pub struct Header {
     pub row: i32,
     pub score: u8,
     pub columns: Vec<&'static str>,
     // Row indices only: never send duplicate copies of long cell strings.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) samples: Option<Vec<Vec<usize>>>,
 }
 
@@ -174,6 +172,14 @@ pub(crate) fn profile_at(rows: &[Vec<String>], at: Option<i32>) -> Header {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_line_endings_preserve_rows_and_answers() {
+        let rows = recognize_text("1. 甲？\r\nA. 是\rB. 否\n答案：B\r2. 乙（对）").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].key, rows[1].key), (Some(1), Some(0)));
+        assert_eq!(rows[1].draft.source, "第 5 行");
+    }
 
     #[test]
     fn parity_with_previous_importer() {

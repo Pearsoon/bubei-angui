@@ -4,7 +4,7 @@ import { runnerImport } from 'vite'
 
 // Recognition parity cases are now run in the standalone Rust core.
 const { module: { pickSource } } = await runnerImport('./src/importer.ts')
-const { module: { recognize, changePage, editEntry } } = await runnerImport('./src/recognition.ts')
+const { module: { recognize, changePage } } = await runnerImport('./src/recognition.ts')
 const { module: { dataColumns, preferredSheet, columnProblem } } = await runnerImport('./src/tables.ts')
 
 const header={headings:['题目','','全部选项','正确答案'],row:0,score:10,columns:['题干','','选项','答案'],samples:[['题目一'],[],['甲;乙'],['A'],['说明']]}
@@ -43,7 +43,7 @@ test('两端打开文件只接收第一页，统计来自完整题库',async()=>
     assert.equal(await pickSource(),undefined)
     const {initial}=await pickSource('表格')
     assert.equal(initial.valid,8346)
-    assert.equal(initial.rows[0].question.answer,0)
+    assert.equal(initial.rows[0].draft.answer,'A')
     assert.equal(initial.rows[1].issue,'缺少答案')
     assert.equal(initial.revision,5)
   }
@@ -56,7 +56,7 @@ test('手动列映射保留空列，翻页不传输题目',async()=>{
       return [6,page]
     }
     assert.equal(name,'preview_page')
-    assert.deepEqual(args,{revision:6,filter:'warning',page:1})
+    assert.deepEqual(args,{revision:6,filter:'warning',page:1,edit:undefined})
     return [6,{...page,rows:[[203,page.rows[0][1]]]}]
   }}}
   const first=await recognize(5,2,0,['题干',,'选项','答案'])
@@ -67,10 +67,10 @@ test('手动列映射保留空列，翻页不传输题目',async()=>{
 test('筛选后按原题索引修改，校验失败不切换预览版本',async()=>{
   const current={revision:7,filter:'issue',page:1}
   globalThis.window={__TAURI_INTERNALS__:{invoke(name,args){
-    assert.equal(name,'edit_entry')
-    assert.deepEqual(args,{...current,index:33,draft})
+    assert.equal(name,'preview_page')
+    assert.deepEqual(args,{...current,edit:[33,draft]})
     return '缺少答案'
   }}}
-  await assert.rejects(editEntry(current,33,draft),/缺少答案/)
+  await assert.rejects(changePage(current.revision,current.filter,current.page,[33,draft]),/缺少答案/)
   assert.equal(current.revision,7)
 })

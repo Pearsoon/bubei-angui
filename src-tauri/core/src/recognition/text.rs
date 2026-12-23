@@ -114,8 +114,8 @@ impl Block<'_> {
 }
 
 pub fn recognize_text(content: &str) -> Limit<Vec<Entry>> {
-    let content = content.replace("\r\n","\n").replace('\r',"\n");
-    let mut lines: Vec<_> = content.lines().map(str::trim).collect();
+    // lines() consumes LF and CRLF; legacy Word also uses standalone CR.
+    let mut lines: Vec<_> = content.lines().flat_map(|s| s.split('\r')).map(str::trim).collect();
     let keys = extract(&mut lines);
     let mut counts = BTreeMap::new();
     let mut numbered = false;

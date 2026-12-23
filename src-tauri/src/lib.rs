@@ -65,11 +65,6 @@ async fn preferences(db: State<'_, Database>, value: Option<Preferences>) -> DbR
 }
 
 #[tauri::command]
-async fn bank_titles(db: State<'_, Database>) -> DbReply {
-    db.run(|store| store.titles()).await
-}
-
-#[tauri::command]
 async fn select_bank(db: State<'_, Database>, bank: i64) -> DbReply {
     db.run(move |store| store.select(bank)).await
 }
@@ -130,10 +125,8 @@ pub fn run() {
             importer::map_columns,
             importer::recognize,
             importer::preview_page,
-            importer::edit_entry,
             importer::close_source,
             importer::import_bank,
-            bank_titles,
             select_bank,
             remove_bank,
             set_favorite,

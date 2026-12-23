@@ -139,7 +139,7 @@ mod tests {
         let mut review = Review::new(recognize_text("1. 甲（对）\n2. 乙？ A.甲 B.乙\n3. 丙？ A.甲 B.甲\n答案：B").unwrap());
         assert_eq!(review.page(Filter::Warning, 0).rows[0].0, 2);
         assert!(review.save(&mut db,"甲",false).is_err());
-        assert!(db.titles()?.is_empty());
+        assert!(db.overview()?.is_empty());
         review.save(&mut db,"甲",true)?;
         assert_eq!(db.overview()?[0].total,2);
         review.edit(1, draft("错")).unwrap();
@@ -149,7 +149,7 @@ mod tests {
         let answer: i64 = db.conn.query_row("SELECT answer FROM questions WHERE stem='修改后'",[],|r| r.get(0))?;
         assert_eq!(answer,1);
         assert!(Review::default().save(&mut db,"空",true).is_err());
-        assert_eq!(db.titles()?.len(),2);
+        assert_eq!(db.overview()?.len(),2);
         Ok(())
     }
 }

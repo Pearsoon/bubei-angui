@@ -98,19 +98,16 @@ fn encoded(value: impl IpcResponse) -> DbReply {
 }
 
 #[tauri::command]
-pub async fn preview_page(session: State<'_, Session>, revision: u32, filter: Filter, page: usize) -> DbReply {
-    session.with(revision, move |s| s.page(filter, page)).await
-}
-
-#[tauri::command]
-pub async fn edit_entry(
-    session: State<'_, Session>, revision: u32, filter: Filter, page: usize, index: usize, draft: Draft,
+pub async fn preview_page(
+    session: State<'_, Session>, revision: u32, filter: Filter, page: usize, edit: Option<(usize, Draft)>,
 ) -> DbReply {
     session.with(revision, move |s| {
-        if let Err(issue) = s.review.edit(index, draft) {
-            return issue.body().map_err(|_| RETRY);
+        if let Some((index, draft)) = edit {
+            if let Err(issue) = s.review.edit(index, draft) {
+                return issue.body().map_err(|_| RETRY);
+            }
+            s.revision = s.revision.wrapping_add(1);
         }
-        s.revision = s.revision.wrapping_add(1);
         s.page(filter, page)
     }).await
 }

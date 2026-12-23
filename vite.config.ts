@@ -16,13 +16,13 @@ export default defineConfig(({ mode }) => {
       port: 1420,
       strictPort: true,
       host: host || 'localhost',
-      hmr: host ? { protocol: 'ws', host, port: 1421 } : undefined,
+      hmr: host ? { host } : undefined,
       watch: { ignored: ['**/src-tauri/**', '**/.tools/**'] },
-      fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.tools/**', '**/*.sqlite*'] }
+      fs: { deny: ['.env', '.env.*', '*.{crt,pem,keystore,jks}', '**/.git/**', '**/.tools/**', '**/{backups,release,design}/**', '**/*.sqlite*'] }
     },
     build: {
       outDir: android ? 'dist/android' : 'dist/desktop',
-      target: ['es2020', 'chrome100', 'safari15']
+      target: ['es2020', 'chrome100']
     }
   }
 })

@@ -1,12 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Kind } from './question'
-export interface Question {
-  kind: Kind
-  stem: string
-  choices: string[]
-  answer: number
-  explanation: string
-}
+import { answerLetters, type Kind } from './question'
 export interface Draft {
   source: string
   kind: string
@@ -19,7 +12,6 @@ export type Filter = 'all' | 'issue' | 'warning'
 export interface Entry {
   index:number
   draft:Draft
-  question?:Question
   issue:string
   warning:string
 }
@@ -38,9 +30,8 @@ export type Reply = [number,Page]
 
 export function review([revision,data]:Reply) {
   const rows=data.rows.map(([index,{draft,key,issue,warning}]):Entry=>{
-    const {kind,stem,choices,explanation}=draft
-    const question=key===null ? undefined : {kind:kind as Kind,stem,choices,answer:key,explanation}
-    return {index,draft,question,issue,warning}
+    if (key !== null) draft.answer = answerLetters(draft.kind as Kind, key)
+    return {index,draft,issue,warning}
   })
   return {...data,revision,rows,valid:data.total-data.issues}
 }
@@ -50,13 +41,8 @@ export async function recognize(revision:number, sheet:number, row:number, mappi
   return review(await invoke<Reply>('recognize',{revision,sheet,row,columns}))
 }
 
-export async function changePage(revision:number, filter:Filter, page:number) {
-  return review(await invoke<Reply>('preview_page',{revision,filter,page}))
-}
-
-export async function editEntry(current:ReturnType<typeof review>,index:number,draft:Draft) {
-  const {revision,filter,page}=current
-  const result=await invoke<Reply|string>('edit_entry',{revision,filter,page,index,draft})
+export async function changePage(revision:number, filter:Filter, page:number, edit?:[number,Draft]) {
+  const result=await invoke<Reply|string>('preview_page',{revision,filter,page,edit})
   if (typeof result==='string') throw Error(result)
   return review(result)
 }

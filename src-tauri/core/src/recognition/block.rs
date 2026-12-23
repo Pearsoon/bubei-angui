@@ -76,7 +76,8 @@ pub(super) fn parse(mut d: Draft, mut problem: &str) -> Entry {
     let body = std::mem::take(&mut d.stem);
     let mut text = body.trim();
     if let Some((kind,rest)) = typed(text) {
-        if !kind_of(&d.kind).is_empty() && kind_of(&d.kind) != kind_of(kind) {
+        let declared = kind_of(&d.kind);
+        if !declared.is_empty() && declared != kind_of(kind) {
             problem = "题型列与题干标注不一致，请核对";
         }
         d.kind = kind.into();
@@ -90,8 +91,9 @@ pub(super) fn parse(mut d: Draft, mut problem: &str) -> Entry {
         for (i,_) in explanation.match_indices('\n') {
             let next = &explanation[i+1..];
             if next.starts_with(['【','[','答','正','参','标','试']) {
-                if let Some((0,answer)) = label(next.lines().next().unwrap_or(""), false) {
-                    let offset = next.lines().next().unwrap_or("").len() - answer.len();
+                let line = next.lines().next().unwrap_or("");
+                if let Some((0,answer)) = label(line, false) {
+                    let offset = line.len() - answer.len();
                     from_note = next[offset..].trim();
                     explanation = explanation[..i].trim();
                     break;

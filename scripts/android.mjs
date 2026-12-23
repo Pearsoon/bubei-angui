@@ -14,7 +14,15 @@ const read = file => readFileSync(file,'utf8')
 const update = (file, content) => {
   if (content !== read(file)) writeFileSync(file, content)
 }
-update(gradle, read(gradle).replace(/(compileSdk|targetSdk) = \d+/g,'$1 = 36'))
+let build = read(gradle).replace(/(compileSdk|targetSdk) = \d+/g,'$1 = 36')
+// Keep default resources and the locales used by this Chinese-language app.
+if (!build.includes('resourceConfigurations')) {
+  build = build.replace('defaultConfig {', 'defaultConfig {\n        resourceConfigurations += listOf("zh", "en")')
+}
+if (!build.includes('isShrinkResources')) {
+  build = build.replace('isMinifyEnabled = true', 'isMinifyEnabled = true\n            isShrinkResources = true')
+}
+update(gradle, build)
 const props = join(root,'gradle.properties')
 if (win && !read(props).includes('android.overridePathCheck=true')) {
   update(props, read(props)+'\nandroid.overridePathCheck=true\n')
@@ -37,6 +45,6 @@ if (!existsSync(key)) run('keytool','-genkeypair','-keystore',key,'-storepass','
   '-validity','10000','-dname','CN=Android Debug,O=Android,C=US')
 const sign = (...args) => run('java','-jar',join(env.ANDROID_HOME,'build-tools/36.0.0/lib/apksigner.jar'),...args)
 sign('sign','--ks',key,'--ks-key-alias','androiddebugkey','--ks-pass','pass:android',
-  '--v4-signing-enabled','false','--out',output,apk)
+  '--v1-signing-enabled','false','--v4-signing-enabled','false','--out',output,apk)
 sign('verify','--verbose',output)
 console.log(output)

@@ -8,7 +8,6 @@ mod study;
 pub use banks::{Question, Summary};
 pub use review::{Filter, Review};
 pub use office::{read as read_source, Source, Opened, Word};
-pub use recognition::{detect_header, Header};
 pub use rusqlite::{Error, Result};
 pub use study::{Action, Card};
 
@@ -45,10 +44,6 @@ impl Store {
 
     pub fn overview(&self) -> Result<Vec<Summary>> {
         banks::overview(&self.conn)
-    }
-
-    pub fn titles(&self) -> Result<Vec<String>> {
-        banks::titles(&self.conn)
     }
 
     pub fn import(&mut self, title: &str, rows: &[Question]) -> Result<()> {
