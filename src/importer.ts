@@ -1,10 +1,7 @@
-import { delimited } from './delimited'
-import { unzipSync } from 'fflate'
 import { invoke } from '@tauri-apps/api/core'
-import { unpack } from './office'
-import { headers, type Table } from './tables'
+import type { Table } from './tables'
 
-export interface Source { tables:Table[]; text:string; notice?:string }
+export interface Source { tables:Table[]; text:boolean; notice?:string }
 function decode(bytes:Uint8Array) {
   if (bytes[0]===0xff && bytes[1]===0xfe) return new TextDecoder('utf-16le').decode(bytes)
   if (bytes[0]===0xfe && bytes[1]===0xff) return new TextDecoder('utf-16be').decode(bytes)
@@ -66,7 +63,7 @@ function listPrefix(bytes?:Uint8Array) {
   }
 }
 
-async function word(files:Record<string,Uint8Array>):Promise<Source> {
+function word(files:Record<string,Uint8Array>) {
   if (!files['word/document.xml']) throw Error('缺少 Word 正文，请另存为 .docx')
   const doc=xml(files['word/document.xml'])
   const body=all(doc,'body')[0]
@@ -84,77 +81,43 @@ async function word(files:Record<string,Uint8Array>):Promise<Source> {
     }
     return prefix(p,s.trim())
   }
-  const tables:Table[]=[], blocks:(string|string[][])[]=[]
-  // Content controls may wrap whole paragraphs or tables; never read their cells twice.
+  const paragraphs:string[]=[], tables:string[][][]=[]
+  let lines:string[]=[]
   for (const el of Array.from(body.querySelectorAll('p, tbl'))) {
     if (el.namespaceURI!==body.namespaceURI || el.parentElement?.closest('tbl, p, del')) continue
-    if (el.localName==='p') blocks.push(paragraph(el))
+    if (el.localName==='p') lines.push(paragraph(el))
     if (el.localName!=='tbl') continue
-    const rows=all(el,'tr').map(tr=>all(tr,'tc').map(td=>all(td,'p').map(paragraph).join('\n').trim()))
-    blocks.push(rows)
+    paragraphs.push(lines.join('\n'))
+    lines=[]
+    tables.push(all(el,'tr').map(tr=>all(tr,'tc').map(td=>all(td,'p').map(paragraph).join('\n').trim())))
   }
-  const samples=blocks.filter(block=>typeof block!=='string')
-  const results=samples.length ? await headers(samples) : []
-  const lines:string[]=[]
-  let index=0
-  for (const block of blocks) {
-    if (typeof block==='string') { lines.push(block); continue }
-    const header=results[index++]
-    if (header.row>=0) tables.push({name:'表格 '+(tables.length+1),rows:block,header})
-    else for (const row of block) lines.push(row.join(' '))
-  }
-  return {text:lines.join('\n').trim(),tables,notice:all(doc,'drawing').length || all(doc,'pict').length
-    ? '文档含图片，本次只读取文字，请核对图示题。' : ''}
+  paragraphs.push(lines.join('\n'))
+  return {paragraphs,tables,images:!!(all(doc,'drawing').length || all(doc,'pict').length)}
 }
 
-export async function pasted(text:string):Promise<Source> {
-  if (text.length>8000000) throw Error('内容过长，请拆分后识别')
-  if (text.includes('\t')) {
-    let rows:string[][]
-    try { rows=delimited(text,'\t') }
-    catch (e) {
-      // A tab in a prose paragraph need not start a quoted spreadsheet cell.
-      if (text.split('\n',1)[0].includes('\t')) throw e
-      return {tables:[],text}
-    }
-    const [header]=await headers([rows])
-    const filled=rows.filter(row=>row.some(Boolean))
-    const rectangular=filled.length>=2 && filled[0].length>=3 &&
-      filled.every(row=>row.length===filled[0].length && row.filter(Boolean).length>=2 &&
-        !row.some(cell=>/(?:答案|解析)\s*[:：】\]]/.test(cell)))
-    if (header.row>=0 || rectangular) return {tables:[{name:'表格',rows,header}],text:''}
+// Only DOCX needs the platform XML parser. All other formats stay in Rust.
+export async function pickSource(paste?:string) {
+  type Ready = [string,Source]
+  const result=await invoke<Ready | ArrayBuffer | number[] | null>('open_source',{paste})
+  if (!result) return
+  if (Array.isArray(result) && typeof result[0]==='string') {
+    const [name,source]=result as Ready
+    return {name,source}
   }
-  return {tables:[],text}
-}
-
-export async function pickSource() {
-  const result = await invoke<ArrayBuffer | number[]>('pick_source')
-  const buffer = result instanceof ArrayBuffer ? result : Uint8Array.from(result).buffer
-  if (!buffer.byteLength) return
-  const file = unpack(buffer)
-  return { name:file.name, source:file.source ?? await readSource(file.name, file.bytes!) }
-}
-
-export async function readSource(name:string, bytes:Uint8Array):Promise<Source> {
-  if (!bytes.length) throw Error('文件为空')
-  const ext=name.split('.').pop()?.toLowerCase()
-  if (ext==='txt') return pasted(decode(bytes))
-  if (ext==='csv') {
-    const content=decode(bytes)
-    const hint=content.match(/^sep=([,;\t])(?:\r\n?|\n)/i)
-    const rows=hint ? delimited(content.slice(hint[0].length),hint[1]) : delimited(content)
-    const [header]=await headers([rows])
-    return {tables:[{name:'CSV',rows,header}],text:''}
+  const buffer=result instanceof ArrayBuffer ? result : Uint8Array.from(result as number[]).buffer
+  const view=new DataView(buffer)
+  let pos=0
+  function field() {
+    const size=view.getUint32(pos,true)
+    pos+=4
+    const data=new Uint8Array(buffer,pos,size)
+    pos+=size
+    return data
   }
-  const zip=bytes[0]===80 && bytes[1]===75
-  if (zip) {
-    let size=0
-    const files=unzipSync(bytes,{filter:f=>{
-      size+=f.originalSize
-      if (size>80*1024*1024) throw Error('文档解压后过大，请拆分文件')
-      return ['word/document.xml','word/numbering.xml'].includes(f.name)
-    }})
-    if (files['word/document.xml']) return word(files)
-  }
-  throw Error('请选择 Excel、Word、CSV 或 TXT 文件')
+  const name=decode(field())
+  const document=field(), numbering=field()
+  const files:Record<string,Uint8Array>={'word/document.xml':document}
+  if (numbering.length) files['word/numbering.xml']=numbering
+  const [,source]=await invoke<Ready>('open_source',{word:word(files)})
+  return {name,source}
 }

@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted, nextTick } from 'vue'
+import { ref, shallowRef, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
-import { pasted, pickSource, type Source } from './importer'
-import { columnProblem, dataColumns, detect, fieldName, fields, headers, preferredSheet, tableEntries } from './tables'
-import { textEntries } from './textQuestions'
+import { pickSource, type Source } from './importer'
+import { columnProblem, dataColumns, fieldName, fields, preferredSheet, type Header } from './tables'
 import { answerLetters, labels, questionKinds } from './question'
-import { check, kindOf, type Draft, type Entry, type Question } from './recognition'
+import { check, recognize, type Draft, type Entry, type Question } from './recognition'
 import { scale } from './study'
 import AppDialog from './AppDialog.vue'
 
@@ -27,10 +26,11 @@ const table = computed(()=>source.value?.tables[sheetIndex.value])
 const headerIndex = ref(-1)
 const columns = ref<string[]>([])
 const showColumns = ref(false)
-const populated = computed(()=>table.value ? dataColumns(table.value,headerIndex.value) : [])
+const customHeader=shallowRef<Header>()
+const populated = computed(()=>table.value ? dataColumns(table.value,customHeader.value) : [])
 const mappingError = computed(()=>populated.value.length ? columnProblem(columns.value) : '没有读到数据，请检查起始行或工作表')
 const content = ref<HTMLElement>()
-let appliedMapping: { headerIndex: number, columns: string[], manual: boolean } | undefined
+let appliedMapping: { headerIndex: number, columns: string[], manual: boolean, custom?:Header } | undefined
 const edited = ref(false)
 const entries = shallowRef<Entry[]>([])
 const duplicate = computed(()=>bankTitles.value.includes(title.value.trim().toLowerCase()))
@@ -77,10 +77,15 @@ async function saveTemplate() {
   try { notice.value = '已保存至 '+await invoke<string>('save_template') }
   catch(e) { notice.value = String(e) }
 }
+function closeSource() {
+  return invoke('close_source').catch(()=>{})
+}
+onUnmounted(closeSource)
 async function reset() {
   if (busy.value || !await allowChange()) return
   edited.value=false
   title.value=''
+  void closeSource()
   source.value=undefined
   entries.value=[]
   notice.value=failure.value=filename.value=''
@@ -94,21 +99,22 @@ function showPage(nextFilter: typeof filter.value, nextPage?: number) {
 }
 function suggestColumns() {
   failure.value=''
-  const next:string[]=[]
+  const next:string[]=Array(table.value?.header.samples.length || 0).fill('')
   for (const col of populated.value) next[col.index]=col.field
   columns.value=next
 }
 async function changeStart() {
   if (!table.value) return
-  suggestColumns()
   const index=headerIndex.value
-  if (index<0 || index===detect(table.value).row) return
   busy.value=true
   try {
-    const [header]=await headers([[table.value.rows[index]]])
-    for (const col of populated.value) columns.value[col.index]=header.columns[col.index] || ''
-  } catch(e) { failure.value=String(e) }
-  finally { busy.value=false }
+    customHeader.value=index===table.value.header.row ? undefined :
+      await invoke<Header>('map_columns',{sheet:sheetIndex.value,row:index})
+    suggestColumns()
+  } catch(e) {
+    headerIndex.value=customHeader.value?.row ?? table.value.header.row
+    failure.value=String(e)
+  } finally { busy.value=false }
 }
 function setStep(mapping:boolean) {
   showColumns.value=mapping
@@ -121,8 +127,10 @@ function back() {
   if (appliedMapping) {
     headerIndex.value=appliedMapping.headerIndex
     columns.value=[...appliedMapping.columns]
+    customHeader.value=appliedMapping.custom
   } else if (table.value) {
-    headerIndex.value=detect(table.value).row
+    customHeader.value=undefined
+    headerIndex.value=table.value.header.row
     suggestColumns()
   }
   setStep(false)
@@ -135,19 +143,20 @@ async function parseEntries() {
     setStep(false)
     return
   }
+  busy.value=true
   try {
-    const parsed=table.value ? tableEntries(table.value,headerIndex.value,columns.value) : textEntries(source.value?.text || '')
+    const parsed=await recognize(sheetIndex.value,table.value ? headerIndex.value : -1,table.value ? columns.value : [])
     if (!parsed.length) throw Error('没有读到题目文字，扫描件请先转成文字')
     if (!await allowChange()) return
     showPage('all')
     skipIssues.value=false
     entries.value=parsed
-    if (table.value) appliedMapping={headerIndex:headerIndex.value,columns:[...columns.value],manual:showColumns.value}
+    if (table.value) appliedMapping={headerIndex:headerIndex.value,columns:[...columns.value],manual:showColumns.value,custom:customHeader.value}
     edited.value=false
     setStep(false)
   } catch(e) {
-    failure.value=(e as Error).message
-  }
+    failure.value=e instanceof Error ? e.message : String(e)
+  } finally { busy.value=false }
 }
 async function switchSheet(event: Event) {
   const select = event.target as HTMLSelectElement
@@ -159,12 +168,13 @@ async function switchSheet(event: Event) {
   await chooseSheet()
 }
 function chooseSheet() {
+  customHeader.value=undefined
   appliedMapping=undefined
   edited.value=false
   entries.value=[]
   setStep(false)
   if (table.value) {
-    headerIndex.value=detect(table.value).row
+    headerIndex.value=table.value.header.row
     suggestColumns()
     if (mappingError.value) return
   }
@@ -175,14 +185,14 @@ async function loadSource() {
   busy.value=true
   notice.value=failure.value=''
   try {
-    const file=paste.value ? { name:'粘贴题库', source:await pasted(raw.value) } : await pickSource()
+    const file=await pickSource(paste.value ? raw.value : undefined)
     if (!file) return
     filename.value=file.name
     title.value=filename.value.replace(/\.[^.]*$/,'').trim().slice(0,60) || '新题库'
     const data=file.source
-    if (!data.tables.length && !data.text.trim()) throw Error('没有读到文字内容，请检查文件或直接粘贴题目')
+    if (!data.tables.length && !data.text) throw Error('没有读到文字内容，请检查文件或直接粘贴题目')
     source.value=data
-    sheetIndex.value=preferredSheet(data.tables,!!data.text.trim())
+    sheetIndex.value=preferredSheet(data.tables,data.text)
     await chooseSheet()
   } catch(e) { failure.value=e instanceof Error ? e.message : String(e) }
   finally { busy.value=false }
@@ -190,14 +200,20 @@ async function loadSource() {
 function openEditor(e:Entry) {
   editIndex.value=entries.value.indexOf(e)
   const {draft:d,question:q}=e
-  edit.value={...d,kind:q?.kind || kindOf(d.kind),choices:[...(q?.choices || d.choices)],
-    answer:q ? answerLetters(q.kind,q.answer) : d.answer,problem:undefined}
+  edit.value={...d,kind:q?.kind || d.kind,choices:[...(q?.choices || d.choices)],
+    answer:q ? answerLetters(q.kind,q.answer) : d.answer}
   editError.value=e.issue || ''
   nextTick(()=>dialog.value?.showModal())
 }
-function saveEdit() {
-  if (!edit.value) return
-  const updated = check({ ...edit.value, choices: [...edit.value.choices] })
+async function saveEdit() {
+  if (!edit.value || busy.value) return
+  const draft=edit.value
+  busy.value=true
+  let updated:Entry
+  try { updated=await check({ ...draft, choices:[...draft.choices] }) }
+  catch(e) { editError.value=String(e); return }
+  finally { busy.value=false }
+  if (edit.value!==draft) return
   if (updated.issue) { editError.value=updated.issue;return }
   const copy=entries.value.slice()
   copy[editIndex.value]=updated
@@ -343,7 +359,7 @@ async function save() {
     <div><button @click="respond(false)">取消</button><button class="problem" @click="respond(true)">继续</button></div>
   </AppDialog>
   <dialog ref="dialog" class="edit-question" aria-labelledby="edit-title" @close="edit=undefined">
-    <form v-if="edit" @submit.prevent="saveEdit">
+    <form v-if="edit" :inert="busy" @submit.prevent="saveEdit">
       <h2 id="edit-title">修改题目</h2>
       <section class="dialog-scroll">
         <small>{{edit.source}}</small>

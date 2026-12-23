@@ -1,6 +1,7 @@
 //! Header inference for native workbooks and bounded samples from the WebView.
 mod answer;
 mod block;
+pub(crate) mod delimited;
 mod markers;
 mod table;
 mod text;
@@ -100,7 +101,7 @@ pub struct Header {
     pub columns: Vec<&'static str>,
     // Row indices only: never send duplicate copies of long cell strings.
     #[serde(skip_serializing_if = "Option::is_none")]
-    samples: Option<Vec<Vec<usize>>>,
+    pub(crate) samples: Option<Vec<Vec<usize>>>,
 }
 
 // A title such as “题目” alone must not outrank a populated answer table.
@@ -131,7 +132,17 @@ pub fn detect_header(rows: &[Vec<String>]) -> Header {
 // A complete workbook is available locally. Sample even late, sparse columns and
 // rank sheets by populated fields, not by unused headings in a template.
 pub(crate) fn profile(rows: &[Vec<String>]) -> Header {
-    let mut header = detect_header(rows);
+    profile_at(rows, None)
+}
+
+pub(crate) fn profile_at(rows: &[Vec<String>], at: Option<i32>) -> Header {
+    let mut header = match at {
+        None => detect_header(rows),
+        Some(row) => Header {
+            row, score: 0, samples: None,
+            columns: rows.get(row as usize).map(|r| r.iter().map(|s| column(s)).collect()).unwrap_or_default(),
+        },
+    };
     let mut samples: Vec<Vec<usize>> = Vec::new();
     for (r, row) in rows.iter().enumerate().skip((header.row + 1) as usize) {
         if header.row >= 0 && row == &rows[header.row as usize] {

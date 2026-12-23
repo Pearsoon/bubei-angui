@@ -16,24 +16,7 @@ async fn run_task(task: Box<dyn FnOnce() -> DbReply + Send>) -> DbReply {
         .map_err(|_| "后台任务未完成，请重试")?
 }
 
-#[tauri::command]
-async fn pick_source(window: tauri::WebviewWindow) -> DbReply {
-    run_task(Box::new(move || {
-        let Some((name, file)) = picker::open(window)? else {
-            return Ok(InvokeResponseBody::Raw(Vec::new()));
-        };
-        bubei_core::read_source(&name, file).map(InvokeResponseBody::Raw)
-    }))
-    .await
-}
-
-#[tauri::command]
-async fn detect_headers(samples: Vec<Vec<Vec<String>>>) -> DbReply {
-    run_task(Box::new(move || {
-        let headers: Vec<_> = samples.iter().map(|rows| bubei_core::detect_header(rows)).collect();
-        headers.body().map_err(|_| "无法识别表头")
-    })).await
-}
+mod importer;
 
 struct Database(Arc<Mutex<Store>>);
 
@@ -145,6 +128,7 @@ pub fn run() {
     let builder = builder.plugin(picker::plugin());
     builder
         .manage(Pending::default())
+        .manage(importer::Session::default())
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             #[cfg(windows)]
@@ -163,8 +147,11 @@ pub fn run() {
             preferences,
             #[cfg(desktop)]
             desktop::save_template,
-            pick_source,
-            detect_headers,
+            importer::open_source,
+            importer::map_columns,
+            importer::recognize,
+            importer::check_edit,
+            importer::close_source,
             import_bank,
             bank_titles,
             select_bank,

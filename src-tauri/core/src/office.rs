@@ -7,8 +7,11 @@ const CHECK_FORMAT: &str = "部分数字按原始值读取，请核对前导零�
 const TOO_LARGE: &str = "表格范围过大，请去掉空白行列或拆分工作表";
 type Result<T> = std::result::Result<T, &'static str>;
 
+use crate::recognition::{self, delimited, Entry};
+use serde::{Deserialize, Serialize};
+
 #[derive(Default)]
-struct Source {
+pub struct Source {
     text: String,
     tables: Vec<Table>,
     notice: &'static str,
@@ -19,60 +22,173 @@ struct Table {
     rows: Vec<Vec<String>>,
 }
 
-// Little-endian counts and UTF-8 byte lengths. Empty rows and cells stay distinct.
-fn field(out: &mut Vec<u8>, value: &str) {
-    out.extend_from_slice(&(value.len() as u32).to_le_bytes());
-    out.extend_from_slice(value.as_bytes());
+pub enum Opened {
+    Ready(Source),
+    Word(Vec<u8>),
 }
 
-pub fn read(name: &str, reader: impl Read) -> Result<Vec<u8>> {
+// The WebView's DOM restores Word numbering. Paragraph spans precede each
+// table and one trailing span preserves the original order of non-bank tables.
+#[derive(Deserialize)]
+pub struct Word {
+    paragraphs: Vec<String>,
+    tables: Vec<Vec<Vec<String>>>,
+    images: bool,
+}
+
+#[derive(Serialize)]
+pub struct Preview<'a> {
+    text: bool,
+    tables: Vec<Sheet<'a>>,
+    notice: &'static str,
+}
+
+#[derive(Serialize)]
+struct Sheet<'a> {
+    name: &'a str,
+    rows: &'a [Vec<String>],
+    header: Mapping<'a>,
+}
+
+#[derive(Serialize)]
+pub struct Mapping<'a> {
+    row: i32,
+    score: u8,
+    columns: Vec<&'static str>,
+    samples: Vec<Vec<&'a str>>,
+}
+
+impl Table {
+    fn mapping(&self, at: Option<i32>) -> Mapping<'_> {
+        let header = recognition::profile_at(&self.rows, at);
+        let samples = header.samples.unwrap_or_default().into_iter().enumerate()
+            .map(|(i,indices)| indices.into_iter().map(|r| self.rows[r][i].as_str()).collect())
+            .collect();
+        Mapping { row: header.row, score: header.score, columns: header.columns, samples }
+    }
+}
+
+impl Source {
+    fn table(name: &str, rows: Vec<Vec<String>>) -> Self {
+        Self { tables: vec![Table { name: name.into(), rows }], ..Self::default() }
+    }
+
+    pub fn pasted(text: String) -> Result<Self> {
+        if text.encode_utf16().count() > 8_000_000 { return Err("内容过长，请拆分后识别"); }
+        if text.contains('\t') {
+            match delimited::parse(&text, '\t') {
+                Ok(rows) => {
+                    let mut filled = rows.iter().filter(|r| r.iter().any(|v| !v.is_empty())).peekable();
+                    let width = filled.peek().map_or(0, |r| r.len());
+                    let rectangular = width >= 3 && filled.clone().nth(1).is_some() && filled.all(|r| {
+                        r.len() == width && r.iter().filter(|v| !v.is_empty()).count() >= 2 &&
+                        !r.iter().any(|s| ["答案","解析"].iter().any(|&key| s.split_once(key)
+                            .is_some_and(|(_,tail)| tail.trim_start().starts_with([':', '：','】',']']))))
+                    });
+                    if rectangular || recognition::detect_header(&rows).row >= 0 {
+                        return Ok(Self::table("表格", rows));
+                    }
+                }
+                Err(err) if text.split('\n').next().unwrap_or("").contains('\t') => return Err(err),
+                Err(_) => {}
+            }
+        }
+        Ok(Self { text, ..Self::default() })
+    }
+
+    pub fn word(word: Word) -> Result<Self> {
+        if word.paragraphs.len() != word.tables.len()+1 { return Err(INVALID); }
+        let mut source = Self::default();
+        let mut lines = word.paragraphs.into_iter();
+        let mut text = Vec::new();
+        for rows in word.tables {
+            text.push(lines.next().unwrap());
+            if recognition::detect_header(&rows).row >= 0 {
+                source.tables.push(Table { name: format!("表格 {}",source.tables.len()+1), rows });
+            } else {
+                text.extend(rows.into_iter().map(|r| r.join(" ")));
+            }
+        }
+        text.extend(lines);
+        source.text = text.join("\n").trim().into();
+        if word.images { source.notice = "文档含图片，本次只读取文字，请核对图示题。"; }
+        Ok(source)
+    }
+
+    pub fn preview(&self) -> Preview<'_> {
+        Preview {
+            text: !self.text.trim().is_empty(), notice: self.notice,
+            tables: self.tables.iter().map(|t| Sheet {
+                name: &t.name, rows: &t.rows[..t.rows.len().min(51)], header: t.mapping(None),
+            }).collect(),
+        }
+    }
+
+    pub fn mapping(&self, sheet: usize, row: i32) -> Result<Mapping<'_>> {
+        let table = self.tables.get(sheet).ok_or(INVALID)?;
+        if !(-1..=49).contains(&row) { return Err(INVALID); }
+        Ok(table.mapping(Some(row)))
+    }
+
+    pub fn recognize(&self, sheet: i32, row: i32, columns: &[String]) -> Result<Vec<Entry>> {
+        if sheet == -1 { return recognition::recognize_text(&self.text); }
+        let t = self.tables.get(sheet as usize).ok_or(INVALID)?;
+        recognition::recognize_table(&t.name, &t.rows, row, columns)
+    }
+}
+
+fn decode(bytes: &[u8]) -> String {
+    if let Some((encoding, offset)) = encoding_rs::Encoding::for_bom(bytes) {
+        return encoding.decode_without_bom_handling(&bytes[offset..]).0.into_owned();
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.into(),
+        Err(_) => encoding_rs::GB18030.decode_without_bom_handling(bytes).0.into_owned(),
+    }
+}
+
+pub fn read(name: &str, reader: impl Read) -> Result<Opened> {
     let mut bytes = Vec::new();
     reader.take(LIMIT as u64 + 1).read_to_end(&mut bytes).map_err(|_| "文件读取失败")?;
-    if bytes.is_empty() {
-        return Err("文件为空");
-    }
-    if bytes.len() > LIMIT {
-        return Err("文件超过 10 MB，请拆分后导入");
-    }
+    if bytes.is_empty() { return Err("文件为空"); }
+    if bytes.len() > LIMIT { return Err("文件超过 10 MB，请拆分后导入"); }
     let ext = name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
-    let mut out = Vec::with_capacity(bytes.len());
-    field(&mut out, name);
-    let mut raw = matches!(ext.as_str(), "csv" | "txt");
-    if !raw && bytes.starts_with(b"PK") {
+    if ext == "txt" { return Source::pasted(decode(&bytes)).map(Opened::Ready); }
+    if ext == "csv" {
+        return Ok(Opened::Ready(Source::table("CSV", delimited::csv(&decode(&bytes))?)));
+    }
+    if bytes.starts_with(b"PK") {
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).map_err(|_| INVALID)?;
-        let mut remaining = 80u64 * 1024 * 1024;
-        raw = archive.file_names_raw().any(|file| file == b"word/document.xml");
+        const MAX: u64 = 80 * 1024 * 1024;
+        let mut remaining = MAX;
         for i in 0..archive.len() {
             let size = archive.by_index_raw(i).map_err(|_| INVALID)?.size();
             remaining = remaining.checked_sub(size).ok_or("文档解压后过大，请拆分文件")?;
         }
-    }
-    if raw {
-        out.push(0);
-        out.extend_from_slice(&bytes);
-        return Ok(out);
+        if archive.file_names_raw().any(|file| file == b"word/document.xml") {
+            let mut out = Vec::new();
+            out.extend_from_slice(&(name.len() as u32).to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            for path in ["word/document.xml", "word/numbering.xml"] {
+                let offset = out.len();
+                out.extend_from_slice(&0u32.to_le_bytes());
+                if archive.file_names_raw().any(|file| file == path.as_bytes()) {
+                    let file = archive.by_name(path).map_err(|_| INVALID)?;
+                    let size = file.size();
+                    let n = file.take(size+1).read_to_end(&mut out).map_err(|_| INVALID)?;
+                    if n as u64 != size { return Err(INVALID); }
+                    out[offset..offset+4].copy_from_slice(&(n as u32).to_le_bytes());
+                }
+            }
+            return Ok(Opened::Word(out));
+        }
     }
     let source = match ext.as_str() {
         "doc" | "docx" => parse(&bytes, true).map_err(|_| "无法读取该 Word 文件，请另存为 .docx 或复制正文粘贴识别")?,
         "xls" | "xlsx" => parse(&bytes, false)?,
         _ => return Err("请选择 Excel、Word、CSV 或 TXT 文件"),
     };
-    out.push(1);
-    field(&mut out, &source.text);
-    field(&mut out, source.notice);
-    for table in source.tables {
-        field(&mut out, &table.name);
-        let header = crate::recognition::profile(&table.rows);
-        field(&mut out, &serde_json::to_string(&header).map_err(|_| INVALID)?);
-        out.extend_from_slice(&(table.rows.len() as u32).to_le_bytes());
-        for row in table.rows {
-            out.extend_from_slice(&(row.len() as u32).to_le_bytes());
-            for cell in row {
-                field(&mut out, &cell);
-            }
-        }
-    }
-    Ok(out)
+    Ok(Opened::Ready(source))
 }
 
 fn parse(bytes: &[u8], word: bool) -> Result<Source> {
@@ -81,7 +197,17 @@ fn parse(bytes: &[u8], word: bool) -> Result<Source> {
     }
     let mut source = Source::default();
     if word {
-        source.text = legacy_text(bytes)?;
+        let raw = legacy_text(bytes)?;
+        let mut field = None;
+        for c in raw.chars() {
+            match c {
+                '\u{13}' => field = Some(source.text.len()),
+                '\u{14}' => if let Some(start) = field.take() { source.text.truncate(start); },
+                '\u{15}' => field = None,
+                '\u{7}' | '\u{b}' | '\u{c}' => source.text.push('\n'),
+                _ => source.text.push(c),
+            }
+        }
     } else if bytes.starts_with(b"PK") {
         source.tables = xlsx(bytes, &mut source.notice)?;
     } else {
@@ -304,12 +430,23 @@ mod tests {
 
     #[test]
     fn bounded_stream_and_file_types() {
-        assert_eq!(read("a.xls", &[][..]), Err("文件为空"));
+        assert_eq!(read("a.xls", &[][..]).err(), Some("文件为空"));
         assert!(read("a.txt", std::io::repeat(1)).is_err());
-        assert_eq!(read("a.txt", &b"abc"[..]).unwrap(), b"\x05\0\0\0a.txt\0abc");
-        let packet = read("a.XLSX", &include_bytes!("../../template.xlsx")[..]).unwrap();
-        assert_eq!(packet[10], 1);
-        assert!(packet.windows(6).any(|s| s == "题干".as_bytes()));
+        for bytes in [&b"1.\xbc\xd7(\xb6\xd4)"[..], &b"\xff\xfe1\0.\0\x32\x75(\0\xf9\x5b)\0"[..]] {
+            let Opened::Ready(s) = read("a.txt", bytes).unwrap() else { panic!() };
+            assert_eq!(s.recognize(-1,-1,&[]).unwrap()[0].key, Some(0));
+        }
+        let Opened::Ready(book) = read("a.XLSX", &include_bytes!("../../template.xlsx")[..]).unwrap() else { panic!() };
+        assert_eq!(book.preview().tables[0].header.columns[1], "题干");
+    }
+
+    #[test]
+    fn distinguish_pasted_tables_from_prose() {
+        let table = Source::pasted("甲题\t甲\t乙\tB\n乙题\t丙\t丁\tA".into()).unwrap();
+        assert_eq!(table.preview().tables[0].header.row, -1);
+        let text = Source::pasted("1. 甲题\tA.甲\tB.乙\t答案：B\n2. 乙题\tA.丙\tB.丁\t答案：A".into()).unwrap();
+        assert!(text.preview().tables.is_empty());
+        assert_eq!(text.recognize(-1,-1,&[]).unwrap().len(),2);
     }
 
     #[test]

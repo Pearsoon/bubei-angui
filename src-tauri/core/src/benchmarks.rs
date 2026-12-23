@@ -60,6 +60,14 @@ fn study_workload() -> Result<()> {
     let mut table = vec![sample.pop().unwrap()];
     table.extend(rows.iter().map(|q| vec![q.stem.clone(), "甲".into(), "乙".into(), "B".into()]));
     measure("profile_10000", || recognition::profile(black_box(&table)));
+    let columns = ["题干","A","B","答案"].map(String::from);
+    let parse = || recognition::recognize_table("测试", &table, 0, &columns).unwrap();
+    assert_eq!(parse().iter().filter(|e| e.key == Some(1)).count(), 10_000);
+    measure("recognize_table_10000", parse);
+    let content: String = (1..=1000).map(|i| format!("{i}. 示例？ A.甲 B.乙\n答案：B\n")).collect();
+    let prose = || recognition::recognize_text(&content).unwrap();
+    assert_eq!(prose().iter().filter(|e| e.key == Some(1)).count(), 1000);
+    measure("recognize_text_1000", prose);
     measure("xlsx_template", || read_source("sample.xlsx", &template[..]).unwrap());
     Ok(())
 }
