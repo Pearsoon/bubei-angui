@@ -1,7 +1,7 @@
 import { labels } from './question'
 
-export interface Header { row:number; columns:string[]; score:number; samples:string[][] }
-export interface Table { name:string; rows:string[][]; header:Header }
+export interface Header { row:number; columns:string[]; score:number; samples:string[][]; headings:string[] }
+export interface Table { name:string; starts:string[]; header:Header }
 export const fields = ['题干','答案','题型','解析','选项',...labels]
 // Prefer a populated bank over a cover sheet or an empty template. Ties keep workbook order.
 export function preferredSheet(tables:Table[], hasText:boolean) {
@@ -27,7 +27,7 @@ function columnLetter(index:number) {
 // Keep original indices: a sparse header or an empty column must not shift answers.
 export function dataColumns(table:Table, header=table.header) {
   return header.samples.flatMap((values,index)=>values.length ? [{
-    index,letter:columnLetter(index),heading:table.rows[header.row]?.[index] || '',
+    index,letter:columnLetter(index),heading:header.headings[index] || '',
     values,field:header.columns[index] || '',
   }] : [])
 }

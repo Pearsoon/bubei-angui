@@ -64,6 +64,13 @@ fn study_workload() -> Result<()> {
     let parse = || recognition::recognize_table("测试", &table, 0, &columns).unwrap();
     assert_eq!(parse().iter().filter(|e| e.key == Some(1)).count(), 10_000);
     measure("recognize_table_10000", parse);
+    let staged = Review::new(parse());
+    measure("preview_last_5_of_10000", || serde_json::to_vec(&staged.page(Filter::All, 1999)).unwrap());
+    let mut target = Store::open(":memory:")?;
+    measure("save_review_10000", || {
+        bank += 1;
+        staged.save(&mut target, &bank.to_string(), false).unwrap()
+    });
     let content: String = (1..=1000).map(|i| format!("{i}. 示例？ A.甲 B.乙\n答案：B\n")).collect();
     let prose = || recognition::recognize_text(&content).unwrap();
     assert_eq!(prose().iter().filter(|e| e.key == Some(1)).count(), 1000);

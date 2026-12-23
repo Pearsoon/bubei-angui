@@ -1,4 +1,4 @@
-import { entry, type Result } from './recognition'
+import { review, type Page } from './recognition'
 import { invoke } from '@tauri-apps/api/core'
 import type { Table } from './tables'
 
@@ -101,8 +101,8 @@ export async function pickSource(paste?:string) {
   type Packet=ArrayBuffer|number[]
   function ready(bytes:Packet) {
     const data=Array.isArray(bytes) ? Uint8Array.from(bytes) : bytes
-    const [name,source,rows]=JSON.parse(new TextDecoder().decode(data)) as [string,Source,Result[]|null]
-    return {name,source,entries:rows?.map(entry)}
+    const [name,source,revision,page]=JSON.parse(new TextDecoder().decode(data)) as [string,Source,number,Page]
+    return {name,source,initial:review([revision,page])}
   }
   const result=await invoke<Packet | null>('open_source',{paste})
   if (!result) return

@@ -4,11 +4,11 @@ import { runnerImport } from 'vite'
 
 // Recognition parity cases are now run in the standalone Rust core.
 const { module: { pickSource } } = await runnerImport('./src/importer.ts')
-const { module: { recognize, check } } = await runnerImport('./src/recognition.ts')
+const { module: { recognize, changePage, editEntry } } = await runnerImport('./src/recognition.ts')
 const { module: { dataColumns, preferredSheet, columnProblem } } = await runnerImport('./src/tables.ts')
 
-const header={row:0,score:10,columns:['题干','','选项','答案'],samples:[['题目一'],[],['甲;乙'],['A'],['说明']]}
-const table={name:'题库',rows:[['题目','','全部选项','正确答案']],header}
+const header={headings:['题目','','全部选项','正确答案'],row:0,score:10,columns:['题干','','选项','答案'],samples:[['题目一'],[],['甲;乙'],['A'],['说明']]}
+const table={name:'题库',starts:['题目 全部选项 正确答案'],header}
 const draft={source:'第 1 行',kind:'单选题',stem:'甲？',choices:['甲','乙'],answer:'A',explanation:''}
 
 test('优先选择有题目的表，空模板不会抢占正文',()=>{
@@ -29,41 +29,48 @@ test('手动选择重复、混合或不连续的列时给出提示',()=>{
   assert.equal(columnProblem(['题干','B','A','答案']),'')
 })
 
-test('取消选文件和粘贴内容走相同本机入口',async()=>{
-  const source={tables:[table],text:false}
-  globalThis.window={__TAURI_INTERNALS__:{invoke(name,{paste}){
-    assert.equal(name,'open_source')
-    return paste ? new TextEncoder().encode(JSON.stringify(['粘贴题库',source,null])).buffer : null
-  }}}
-  assert.equal(await pickSource(),undefined)
-  assert.deepEqual(await pickSource('表格'),{name:'粘贴题库',source,entries:undefined})
-})
+const page={total:8349,issues:3,warnings:10,counts:[3611,1868,2867],page:0,pages:1670,filter:'all',
+  rows:[[0,{draft,key:0,issue:'',warning:'重复'}],[1,{draft,key:null,issue:'缺少答案',warning:''}]]}
 
-test('识别只发送映射，兼容两端的原始字节返回，保留索引零和待修正记录',async()=>{
-  const bytes=new TextEncoder().encode(JSON.stringify([
-    {draft,key:0,issue:'',warning:'重复'}, {draft,key:null,issue:'缺少答案',warning:''},
-  ]))
+test('两端打开文件只接收第一页，统计来自完整题库',async()=>{
+  const source={tables:[table],text:false}
+  const bytes=new TextEncoder().encode(JSON.stringify(['粘贴题库',source,5,page]))
   for(const reply of [bytes.buffer,Array.from(bytes)]){
-    globalThis.window={__TAURI_INTERNALS__:{invoke(name,args){
-      assert.equal(name,'recognize')
-      assert.deepEqual(args,{sheet:2,row:0,columns:header.columns})
-      return reply
+    globalThis.window={__TAURI_INTERNALS__:{invoke(name,{paste}){
+      assert.equal(name,'open_source')
+      return paste ? reply : null
     }}}
-    const [ok,bad]=await recognize(2,0,['题干',,'选项','答案'])
-    assert.equal(ok.question.answer,0)
-    assert.equal(ok.warning,'重复')
-    assert.equal(bad.question,undefined)
-    assert.equal(bad.issue,'缺少答案')
+    assert.equal(await pickSource(),undefined)
+    const {initial}=await pickSource('表格')
+    assert.equal(initial.valid,8346)
+    assert.equal(initial.rows[0].question.answer,0)
+    assert.equal(initial.rows[1].issue,'缺少答案')
+    assert.equal(initial.revision,5)
   }
 })
 
-test('编辑后的选项与题型取自核心返回的校验结果',async()=>{
+test('手动列映射保留空列，翻页不传输题目',async()=>{
   globalThis.window={__TAURI_INTERNALS__:{invoke(name,args){
-    assert.equal(name,'check_edit')
-    assert.equal(args.draft.answer,'对')
-    return {draft:{...draft,kind:'判断题',choices:['正确','错误']},key:0}
+    if(name==='recognize'){
+      assert.deepEqual(args,{revision:5,sheet:2,row:0,columns:header.columns})
+      return [6,page]
+    }
+    assert.equal(name,'preview_page')
+    assert.deepEqual(args,{revision:6,filter:'warning',page:1})
+    return [6,{...page,rows:[[203,page.rows[0][1]]]}]
   }}}
-  const result=await check({...draft,answer:'对'})
-  assert.deepEqual(result.question.choices,['正确','错误'])
-  assert.equal(result.question.kind,'判断题')
+  const first=await recognize(5,2,0,['题干',,'选项','答案'])
+  const next=await changePage(first.revision,'warning',1)
+  assert.equal(next.rows[0].index,203)
+})
+
+test('筛选后按原题索引修改，校验失败不切换预览版本',async()=>{
+  const current={revision:7,filter:'issue',page:1}
+  globalThis.window={__TAURI_INTERNALS__:{invoke(name,args){
+    assert.equal(name,'edit_entry')
+    assert.deepEqual(args,{...current,index:33,draft})
+    return '缺少答案'
+  }}}
+  await assert.rejects(editEntry(current,33,draft),/缺少答案/)
+  assert.equal(current.revision,7)
 })

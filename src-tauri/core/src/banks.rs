@@ -1,5 +1,5 @@
 use rusqlite::{params, Connection, Result};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 #[derive(Serialize)]
 pub struct Summary {
@@ -80,7 +80,6 @@ pub fn remove(db: &mut Connection, bank: i64, title: &str) -> Result<()> {
     tx.commit()
 }
 
-#[derive(Deserialize)]
 pub struct Question {
     pub kind: String,
     pub stem: String,
@@ -91,34 +90,13 @@ pub struct Question {
 
 pub(crate) const MAX_QUESTIONS: usize = 10_000;
 
-#[derive(Default)]
-pub struct ImportBatch {
-    title: String,
-    rows: Vec<Question>,
-}
-
-impl ImportBatch {
-    pub fn push(
-        &mut self, title: &str, rows: Vec<Question>, offset: usize, complete: bool,
-    ) -> std::result::Result<Option<Vec<Question>>, &'static str> {
-        if offset == 0 {
-            self.rows.clear();
-            self.title.clear();
-            self.title.push_str(title);
-        }
-        if self.rows.len() != offset || self.title != title || !(1..=1024).contains(&rows.len())
-            || offset + rows.len() > MAX_QUESTIONS
-        {
-            *self = Self::default();
-            return Err("题目数量异常，请拆分后导入");
-        }
-        if offset == 0 {
-            self.rows = rows;
-        } else {
-            self.rows.extend(rows);
-        }
-        Ok(complete.then(|| std::mem::take(&mut self.rows)))
-    }
+// A borrowed row can come from a validated draft without copying its strings.
+pub(crate) struct Row<'a> {
+    pub kind: &'a str,
+    pub stem: &'a str,
+    pub choices: &'a [String],
+    pub answer: i64,
+    pub explanation: &'a str,
 }
 
 // Single-choice and true/false use the original zero-based index.
@@ -136,8 +114,15 @@ pub fn valid_choice(kind: &str, n: usize, value: i64) -> bool {
 }
 
 pub fn import(db: &mut Connection, title: &str, rows: &[Question]) -> Result<()> {
+    insert(db, title, rows.iter().map(|q| Row {
+        kind: &q.kind, stem: &q.stem, choices: &q.choices, answer: q.answer, explanation: &q.explanation,
+    }))
+}
+
+pub(crate) fn insert<'a>(db: &mut Connection, title: &str, rows: impl Iterator<Item=Row<'a>>) -> Result<()> {
+    let mut count = 0usize;
     let title = title.trim();
-    if !(1..=60).contains(&title.chars().count()) || !(1..=MAX_QUESTIONS).contains(&rows.len()) {
+    if !(1..=60).contains(&title.chars().count()) {
         return Err(rusqlite::Error::InvalidQuery);
     }
     let tx = db.transaction()?;
@@ -149,9 +134,10 @@ pub fn import(db: &mut Connection, title: &str, rows: &[Question]) -> Result<()>
                                   VALUES(?1,?2,?3,?4,?5,?6)",
         )?;
         for q in rows {
-            if q.stem.trim().is_empty()
+            count += 1;
+            if count > MAX_QUESTIONS || q.stem.trim().is_empty()
                 || q.choices.iter().any(|s| s.trim().is_empty())
-                || !valid_choice(&q.kind, q.choices.len(), q.answer)
+                || !valid_choice(q.kind, q.choices.len(), q.answer)
                 || q.kind == "多选题" && q.answer.count_ones() < 2
             {
                 return Err(rusqlite::Error::InvalidQuery);
@@ -168,9 +154,10 @@ pub fn import(db: &mut Connection, title: &str, rows: &[Question]) -> Result<()>
             ])?;
         }
     }
+    if count == 0 { return Err(rusqlite::Error::InvalidQuery); }
     tx.execute(
         "INSERT INTO bank_stats(bank,total) VALUES(?1,?2)",
-        params![bank, rows.len() as i64],
+        params![bank, count as i64],
     )?;
     select(&tx, bank)?;
     tx.commit()

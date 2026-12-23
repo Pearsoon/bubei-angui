@@ -2,7 +2,7 @@
 mod desktop;
 mod picker;
 
-use bubei_core::{Action, ImportBatch, Preferences, Question, Store};
+use bubei_core::{Action, Preferences, Store};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{InvokeResponseBody, IpcResponse};
 use tauri::{Manager, State};
@@ -64,26 +64,6 @@ async fn preferences(db: State<'_, Database>, value: Option<Preferences>) -> DbR
     db.run(move |store| store.preferences(value)).await
 }
 
-#[derive(Default)]
-struct Pending(Mutex<ImportBatch>);
-
-#[tauri::command]
-async fn import_bank(
-    db: State<'_, Database>,
-    pending: State<'_, Pending>,
-    title: String,
-    rows: Vec<Question>,
-    offset: usize,
-    complete: bool,
-) -> DbReply {
-    let ready = pending.0.lock().map_err(|_| "导入失败")?
-        .push(&title, rows, offset, complete)?;
-    let Some(rows) = ready else {
-        return Ok(InvokeResponseBody::Json("null".into()));
-    };
-    db.run(move |store| store.import(&title, &rows)).await
-}
-
 #[tauri::command]
 async fn bank_titles(db: State<'_, Database>) -> DbReply {
     db.run(|store| store.titles()).await
@@ -127,7 +107,6 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder.plugin(picker::plugin());
     builder
-        .manage(Pending::default())
         .manage(importer::Session::default())
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
@@ -150,9 +129,10 @@ pub fn run() {
             importer::open_source,
             importer::map_columns,
             importer::recognize,
-            importer::check_edit,
+            importer::preview_page,
+            importer::edit_entry,
             importer::close_source,
-            import_bank,
+            importer::import_bank,
             bank_titles,
             select_bank,
             remove_bank,

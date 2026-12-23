@@ -15,28 +15,48 @@ export interface Draft {
   answer: string
   explanation: string
 }
+export type Filter = 'all' | 'issue' | 'warning'
 export interface Entry {
-  draft: Draft
-  question?: Question
-  issue?: string
-  warning?: string
+  index:number
+  draft:Draft
+  question?:Question
+  issue:string
+  warning:string
+}
+interface Result { draft: Draft; key: number | null; issue: string; warning: string }
+export interface Page {
+  total:number
+  issues:number
+  warnings:number
+  counts:number[]
+  filter:Filter
+  page:number
+  pages:number
+  rows:[number,Result][]
+}
+export type Reply = [number,Page]
+
+export function review([revision,data]:Reply) {
+  const rows=data.rows.map(([index,{draft,key,issue,warning}]):Entry=>{
+    const {kind,stem,choices,explanation}=draft
+    const question=key===null ? undefined : {kind:kind as Kind,stem,choices,answer:key,explanation}
+    return {index,draft,question,issue,warning}
+  })
+  return {...data,revision,rows,valid:data.total-data.issues}
 }
 
-export interface Result { draft: Draft; key: number | null; issue: string; warning: string }
-
-export function entry({draft,key,issue,warning}:Result):Entry {
-  if (key===null) return {draft,issue}
-  const {kind,stem,choices,explanation}=draft
-  return {draft,question:{kind:kind as Kind,stem,choices,answer:key,explanation},warning}
-}
-
-export async function recognize(sheet:number, row:number, mapping:string[]) {
+export async function recognize(revision:number, sheet:number, row:number, mapping:string[]) {
   const columns=Array.from(mapping,c=>c || '')
-  const bytes=await invoke<ArrayBuffer|number[]>('recognize',{sheet,row,columns})
-  const data=new TextDecoder().decode(Array.isArray(bytes) ? Uint8Array.from(bytes) : bytes)
-  return (JSON.parse(data) as Result[]).map(entry)
+  return review(await invoke<Reply>('recognize',{revision,sheet,row,columns}))
 }
 
-export async function check(draft:Draft) {
-  return entry(await invoke<Result>('check_edit',{draft}))
+export async function changePage(revision:number, filter:Filter, page:number) {
+  return review(await invoke<Reply>('preview_page',{revision,filter,page}))
+}
+
+export async function editEntry(current:ReturnType<typeof review>,index:number,draft:Draft) {
+  const {revision,filter,page}=current
+  const result=await invoke<Reply|string>('edit_entry',{revision,filter,page,index,draft})
+  if (typeof result==='string') throw Error(result)
+  return review(result)
 }

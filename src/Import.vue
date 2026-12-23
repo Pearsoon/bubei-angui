@@ -6,7 +6,7 @@ import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPas
 import { pickSource, type Source } from './importer'
 import { columnProblem, dataColumns, fieldName, fields, preferredSheet, type Header } from './tables'
 import { answerLetters, labels, questionKinds } from './question'
-import { check, recognize, type Draft, type Entry, type Question } from './recognition'
+import { changePage, editEntry, recognize, type Draft, type Entry, type Filter } from './recognition'
 import { scale } from './study'
 import AppDialog from './AppDialog.vue'
 
@@ -17,6 +17,7 @@ const filename = ref('')
 const notice = ref('')
 const failure = ref('')
 const busy = ref(false)
+const saving = ref(false)
 const bankTitles = ref<string[]>([])
 const paste = ref(false)
 const raw = ref('')
@@ -32,25 +33,17 @@ const mappingError = computed(()=>populated.value.length ? columnProblem(columns
 const content = ref<HTMLElement>()
 let appliedMapping: { headerIndex: number, columns: string[], manual: boolean, custom?:Header } | undefined
 const edited = ref(false)
-const entries = shallowRef<Entry[]>([])
+type Review = Awaited<ReturnType<typeof recognize>>
+const review = shallowRef<Review>()
+let revision=0
+function applyReview(next:Review) {
+  revision=next.revision
+  review.value=next
+}
 const duplicate = computed(()=>bankTitles.value.includes(title.value.trim().toLowerCase()))
-const review = computed(() => {
-  const rows:Question[]=[], issues:Entry[]=[], warnings:Entry[]=[]
-  const counts={ 单选题:0, 多选题:0, 判断题:0 }
-  for (const entry of entries.value) {
-    if (entry.question) {
-      rows.push(entry.question)
-      counts[entry.question.kind]++
-    }
-    if (entry.issue) issues.push(entry)
-    if (entry.warning) warnings.push(entry)
-  }
-  return { rows, issues, warnings, counts: Object.entries(counts).map(([kind,n])=>kind.slice(0,-1)+' '+n).join('　') }
-})
-const filter = ref<'all'|'issue'|'warning'>('all')
-const filteredEntries = computed(()=>filter.value==='issue' ? review.value.issues : filter.value==='warning' ? review.value.warnings : entries.value)
-const page = ref(0)
-const pageSize = 5
+const filter=computed(()=>review.value?.filter || 'all')
+const page=computed(()=>review.value?.page || 0)
+const counts=computed(()=>questionKinds.map((kind,i)=>kind.slice(0,-1)+' '+review.value?.counts[i]).join('　'))
 const skipIssues = ref(false)
 const preview = ref<HTMLElement>()
 const dialog = ref<HTMLDialogElement>()
@@ -78,7 +71,10 @@ async function saveTemplate() {
   catch(e) { notice.value = String(e) }
 }
 function closeSource() {
-  return invoke('close_source').catch(()=>{})
+  if (!revision) return
+  const id=revision
+  revision=0
+  return invoke('close_source',{revision:id}).catch(()=>{})
 }
 onUnmounted(closeSource)
 async function reset() {
@@ -87,15 +83,20 @@ async function reset() {
   title.value=''
   void closeSource()
   source.value=undefined
-  entries.value=[]
+  review.value=undefined
   notice.value=failure.value=filename.value=''
   showColumns.value=false
   appliedMapping=undefined
 }
-function showPage(nextFilter: typeof filter.value, nextPage?: number) {
-  filter.value = nextFilter
-  page.value = nextPage ?? 0
-  if (nextPage !== undefined) nextTick(()=>preview.value?.scrollIntoView({block:'start'}))
+async function showPage(nextFilter:Filter, nextPage?:number) {
+  if (busy.value || !review.value) return
+  busy.value=true
+  failure.value=''
+  try {
+    applyReview(await changePage(revision,nextFilter,nextPage ?? 0))
+    if (nextPage !== undefined) nextTick(()=>preview.value?.scrollIntoView({block:'start'}))
+  } catch(e) { failure.value=String(e) }
+  finally { busy.value=false }
 }
 function suggestColumns() {
   failure.value=''
@@ -109,7 +110,7 @@ async function changeStart() {
   busy.value=true
   try {
     customHeader.value=index===table.value.header.row ? undefined :
-      await invoke<Header>('map_columns',{sheet:sheetIndex.value,row:index})
+      await invoke<Header>('map_columns',{revision,sheet:sheetIndex.value,row:index})
     suggestColumns()
   } catch(e) {
     headerIndex.value=customHeader.value?.row ?? table.value.header.row
@@ -135,7 +136,7 @@ function back() {
   }
   setStep(false)
 }
-async function parseEntries(initial?:Entry[]) {
+async function parseEntries(initial?:Review) {
   failure.value=''
   if (appliedMapping && appliedMapping.headerIndex === headerIndex.value &&
       appliedMapping.columns.length === columns.value.length &&
@@ -143,14 +144,12 @@ async function parseEntries(initial?:Entry[]) {
     setStep(false)
     return
   }
+  if (!await allowChange()) return
   busy.value=true
   try {
-    const parsed=initial ?? await recognize(sheetIndex.value,table.value ? headerIndex.value : -1,table.value ? columns.value : [])
-    if (!parsed.length) throw Error('没有读到题目文字，扫描件请先转成文字')
-    if (!await allowChange()) return
-    showPage('all')
+    const parsed=initial?.total ? initial : await recognize(revision,sheetIndex.value,table.value ? headerIndex.value : -1,table.value ? columns.value : [])
     skipIssues.value=false
-    entries.value=parsed
+    applyReview(parsed)
     if (table.value) appliedMapping={headerIndex:headerIndex.value,columns:[...columns.value],manual:showColumns.value,custom:customHeader.value}
     edited.value=false
     setStep(false)
@@ -167,11 +166,11 @@ async function switchSheet(event: Event) {
   sheetIndex.value = next
   await chooseSheet()
 }
-function chooseSheet(initial?:Entry[]) {
+function chooseSheet(initial?:Review) {
   customHeader.value=undefined
   appliedMapping=undefined
   edited.value=false
-  entries.value=[]
+  review.value=undefined
   setStep(false)
   if (table.value) {
     headerIndex.value=table.value.header.row
@@ -189,16 +188,17 @@ async function loadSource() {
     if (!file) return
     filename.value=file.name
     title.value=filename.value.replace(/\.[^.]*$/,'').trim().slice(0,60) || '新题库'
+    revision=file.initial.revision
     const data=file.source
     if (!data.tables.length && !data.text) throw Error('没有读到文字内容，请检查文件或直接粘贴题目')
     source.value=data
     sheetIndex.value=preferredSheet(data.tables,data.text)
-    await chooseSheet(file.entries)
+    await chooseSheet(file.initial)
   } catch(e) { failure.value=e instanceof Error ? e.message : String(e) }
   finally { busy.value=false }
 }
 function openEditor(e:Entry) {
-  editIndex.value=entries.value.indexOf(e)
+  editIndex.value=e.index
   const {draft:d,question:q}=e
   edit.value={...d,kind:q?.kind || d.kind,choices:[...(q?.choices || d.choices)],
     answer:q ? answerLetters(q.kind,q.answer) : d.answer}
@@ -206,51 +206,35 @@ function openEditor(e:Entry) {
   nextTick(()=>dialog.value?.showModal())
 }
 async function saveEdit() {
-  if (!edit.value || busy.value) return
-  const draft=edit.value
+  if (!edit.value || busy.value || !review.value) return
   busy.value=true
-  let updated:Entry
-  try { updated=await check({ ...draft, choices:[...draft.choices] }) }
-  catch(e) { editError.value=String(e); return }
+  try {
+    const current=review.value
+    const next=await editEntry(current,editIndex.value,edit.value)
+    applyReview(next)
+    edited.value=true
+    dialog.value?.close()
+    if (next.filter!==current.filter || next.page!==current.page)
+      nextTick(()=>preview.value?.scrollIntoView({block:'start'}))
+  } catch(e) { editError.value=e instanceof Error ? e.message : String(e) }
   finally { busy.value=false }
-  if (edit.value!==draft) return
-  if (updated.issue) { editError.value=updated.issue;return }
-  const copy=entries.value.slice()
-  copy[editIndex.value]=updated
-  entries.value=copy
-  edited.value=true
-  dialog.value?.close()
-  if (!filteredEntries.value.length) showPage('all',0)
-  else if (page.value*pageSize>=filteredEntries.value.length) showPage(filter.value,page.value-1)
 }
-const canSave=computed(()=> !busy.value && !duplicate.value && title.value.trim() && review.value.rows.length &&
-  (!review.value.issues.length || skipIssues.value) && !showColumns.value)
+const canSave=computed(()=> !busy.value && !duplicate.value && title.value.trim() && review.value?.valid &&
+  (!review.value.issues || skipIssues.value) && !showColumns.value)
 async function save() {
   if (!canSave.value) return
+  saving.value=true
   busy.value=true
   failure.value=''
   try {
-    const rows=review.value.rows
-    // Bound both round trips and message size for long explanations.
-    for (let offset=0; offset<rows.length;) {
-      let end=offset, chars=0
-      while (end<rows.length && end-offset<1024) {
-        const q=rows[end]
-        const size=q.stem.length+q.explanation.length+q.choices.reduce((n,s)=>n+s.length,0)
-        if (end>offset && chars+size>192*1024) break
-        chars+=size
-        end++
-      }
-      await invoke('import_bank',{title:title.value.trim(),offset,
-        rows:rows.slice(offset,end),complete:end===rows.length})
-      offset=end
-    }
+    await invoke('import_bank',{revision,title:title.value.trim(),skip:skipIssues.value})
+    revision=0
     edited.value=false
   } catch {
     failure.value='保存失败，请检查题库名称或磁盘空间。'
     return
   }
-  finally { busy.value=false }
+  finally { busy.value=false; saving.value=false }
   await router.replace('/')
 }
 </script>
@@ -285,7 +269,7 @@ async function save() {
     <template v-else>
       <div class="import-line"><small>{{filename}}</small><button @click="reset()">更换</button></div>
       <p v-if="source.notice" class="caution">{{source.notice}}</p>
-      <p v-if="failure && !showColumns && !entries.length" class="problem" role="alert">{{failure}}</p>
+      <p v-if="failure && !showColumns && !review" class="problem" role="alert">{{failure}}</p>
       <select v-if="source.tables.length + Number(!!source.text)>1" :value="sheetIndex" aria-label="选择工作表或正文" @change="switchSheet">
         <option v-if="source.text" :value="-1">Word 正文</option>
         <option v-for="(t,i) in source.tables" :key="i" :value="i">{{t.name}}</option>
@@ -293,8 +277,8 @@ async function save() {
       <div v-if="table && showColumns" class="mapping">
         <label class="start-row">第一道题
           <select v-model="headerIndex" aria-label="第一道题所在行" @change="changeStart">
-            <option v-if="headerIndex+1>=table.rows.length" :value="headerIndex" disabled>未找到题目</option>
-            <option v-for="(row,i) in table.rows.slice(0,51)" :key="i" :value="i-1">第 {{i+1}} 行 · {{row.filter(Boolean).join(' ').slice(0,32) || '空行'}}</option>
+            <option v-if="headerIndex+1>=table.starts.length" :value="headerIndex" disabled>未找到题目</option>
+            <option v-for="(label,i) in table.starts" :key="i" :value="i-1">第 {{i+1}} 行 · {{label || '空行'}}</option>
           </select>
         </label>
         <p>识别到 {{populated.length}} 列，按示例选择用途，多余的选「忽略」。</p>
@@ -307,27 +291,27 @@ async function save() {
           <small v-for="(sample,i) in col.values" :key="i" :title="sample">{{sample}}</small>
         </label>
       </div>
-      <template v-else-if="table && !entries.length">
+      <template v-else-if="table && !review">
         <p v-if="mappingError" class="problem" role="alert">{{populated.length ? '未能自动识别表格，请按内容示例选择各列。' : '这张工作表没有题目数据。'}}</p>
         <button v-if="populated.length || headerIndex>=0" class="textlink" @click="setStep(true)">手动选择列</button>
       </template>
-      <template v-else-if="entries.length">
+      <template v-else-if="review">
         <label class="bank-input">题库名称<input v-model="title" maxlength="60" placeholder="请输入题库名称" :disabled="busy"></label>
         <p v-if="duplicate" class="problem" role="alert">已有同名题库，请换个名字。</p>
-        <h2>可导入 {{review.rows.length}} 题</h2>
-        <p>{{review.counts}}</p>
+        <h2>可导入 {{review.valid}} 题</h2>
+        <p>{{counts}}</p>
         <div ref="preview" class="switcher review">
-          <button :class="{on:filter==='all'}" @click="showPage('all')">全部 {{entries.length}}</button>
-          <button :class="{on:filter==='issue'}" :disabled="!review.issues.length" @click="showPage('issue')">待修正 {{review.issues.length}}</button>
-          <button :class="{on:filter==='warning'}" :disabled="!review.warnings.length" @click="showPage('warning')">提醒 {{review.warnings.length}}</button>
+          <button :class="{on:filter==='all'}" @click="showPage('all')">全部 {{review.total}}</button>
+          <button :class="{on:filter==='issue'}" :disabled="!review.issues" @click="showPage('issue')">待修正 {{review.issues}}</button>
+          <button :class="{on:filter==='warning'}" :disabled="!review.warnings" @click="showPage('warning')">提醒 {{review.warnings}}</button>
         </div>
-        <p v-if="review.warnings.length" class="caution">有 {{review.warnings.length}} 题选项重复，将按原答案字母保留。</p>
-        <p v-if="review.issues.length && !skipIssues" class="problem">{{review.rows.length ? '请修正待处理题目，或勾选下方跳过。' : '请先修正待处理题目。'}}</p>
-        <div v-if="table && (!review.rows.length || filter==='issue' || appliedMapping?.manual)" class="import-line">
+        <p v-if="review.warnings" class="caution">有 {{review.warnings}} 题选项重复，将按原答案字母保留。</p>
+        <p v-if="review.issues && !skipIssues" class="problem">{{review.valid ? '请修正待处理题目，或勾选下方跳过。' : '请先修正待处理题目。'}}</p>
+        <div v-if="table && (!review.valid || filter==='issue' || appliedMapping?.manual)" class="import-line">
           <small>{{appliedMapping?.manual ? '已手动指定列' : '列识别有误？'}}</small>
           <button @click="setStep(true)">手动选择列</button>
         </div>
-        <article v-for="e in filteredEntries.slice(page*pageSize,page*pageSize+pageSize)" :key="e.draft.source">
+        <article v-for="e in review.rows" :key="e.index">
           <div class="import-line"><small>{{e.draft.source}} {{e.question?.kind || e.draft.kind}}</small>
             <button @click="openEditor(e)"><Pencil/>修改</button></div>
           <b>{{e.draft.stem || '（缺少题干）'}}</b>
@@ -336,10 +320,10 @@ async function save() {
           <p v-if="e.draft.explanation">解析：{{e.draft.explanation}}</p>
           <p v-if="e.issue" class="problem">{{e.issue}}</p><p v-if="e.warning" class="caution">{{e.warning}}</p>
         </article>
-        <div v-if="filteredEntries.length>pageSize" class="import-line pager">
+        <div v-if="review.pages>1" class="import-line pager">
           <button :disabled="page===0" @click="showPage(filter,page-1)">上一页</button>
-          {{page+1}} / {{Math.ceil(filteredEntries.length/pageSize)}}
-          <button :disabled="(page+1)*pageSize>=filteredEntries.length" @click="showPage(filter,page+1)">下一页</button>
+          {{page+1}} / {{review.pages}}
+          <button :disabled="page+1>=review.pages" @click="showPage(filter,page+1)">下一页</button>
         </div>
       </template>
     </template>
@@ -348,17 +332,17 @@ async function save() {
     <p v-if="mappingError || failure" class="problem" role="alert">{{mappingError || failure}}</p>
     <button class="primary" :disabled="busy || !!mappingError" @click="parseEntries()">下一步：核对题目</button>
   </footer>
-  <footer v-else-if="entries.length" class="import-footer">
+  <footer v-else-if="review" class="import-footer">
     <p v-if="failure" class="problem" role="alert">{{failure}}</p>
-    <label v-if="review.issues.length && review.rows.length"><input v-model="skipIssues" :disabled="busy" type="checkbox">跳过 {{review.issues.length}} 条待修正记录，只导入有效题目</label>
-    <button v-if="review.issues.length && !skipIssues && filter!=='issue'" class="primary" :disabled="busy" @click="showPage('issue',0)">查看 {{review.issues.length}} 条待修正记录</button>
-    <button v-else class="primary" :disabled="!canSave" @click="save">{{busy ? '正在保存…' : '确认导入 '+review.rows.length+' 题'}}</button>
+    <label v-if="review.issues && review.valid"><input v-model="skipIssues" :disabled="busy" type="checkbox">跳过 {{review.issues}} 条待修正记录，只导入有效题目</label>
+    <button v-if="review.issues && !skipIssues && filter!=='issue'" class="primary" :disabled="busy" @click="showPage('issue',0)">查看 {{review.issues}} 条待修正记录</button>
+    <button v-else class="primary" :disabled="!canSave" @click="save">{{saving ? '正在保存…' : '确认导入 '+review.valid+' 题'}}</button>
   </footer>
   <AppDialog v-if="confirmChange" heading="确认继续？" @close="respond(false)">
     <p>本次手动修改的题目将丢失。</p>
     <div><button @click="respond(false)">取消</button><button class="problem" @click="respond(true)">继续</button></div>
   </AppDialog>
-  <dialog ref="dialog" class="edit-question" aria-labelledby="edit-title" @close="edit=undefined">
+  <dialog ref="dialog" class="edit-question" @cancel="busy && $event.preventDefault()" aria-labelledby="edit-title" @close="edit=undefined">
     <form v-if="edit" :inert="busy" @submit.prevent="saveEdit">
       <h2 id="edit-title">修改题目</h2>
       <section class="dialog-scroll">

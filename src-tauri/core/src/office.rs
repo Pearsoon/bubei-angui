@@ -46,12 +46,13 @@ pub struct Preview<'a> {
 #[derive(Serialize)]
 struct Sheet<'a> {
     name: &'a str,
-    rows: &'a [Vec<String>],
+    starts: Vec<String>,
     header: Mapping<'a>,
 }
 
 #[derive(Serialize)]
 pub struct Mapping<'a> {
+    headings: &'a [String],
     row: i32,
     score: u8,
     columns: Vec<&'static str>,
@@ -64,7 +65,8 @@ impl Table {
         let samples = header.samples.unwrap_or_default().into_iter().enumerate()
             .map(|(i,indices)| indices.into_iter().map(|r| self.rows[r][i].as_str()).collect())
             .collect();
-        Mapping { row: header.row, score: header.score, columns: header.columns, samples }
+        let headings = self.rows.get(header.row as usize).map_or(&[][..], Vec::as_slice);
+        Mapping { headings, row: header.row, score: header.score, columns: header.columns, samples }
     }
 }
 
@@ -123,7 +125,16 @@ impl Source {
         Preview {
             text: !self.text.trim().is_empty(), notice: self.notice,
             tables: self.tables.iter().map(|t| Sheet {
-                name: &t.name, rows: &t.rows[..t.rows.len().min(51)], header: t.mapping(None),
+                name: &t.name, header: t.mapping(None),
+                starts: t.rows.iter().take(51).map(|row| {
+                    let mut label = String::new();
+                    for cell in row.iter().filter(|s| !s.is_empty()) {
+                        if !label.is_empty() { label.push(' '); }
+                        label.extend(cell.chars().take(32 - label.chars().count()));
+                        if label.chars().count() == 32 { break; }
+                    }
+                    label
+                }).collect(),
             }).collect(),
         }
     }

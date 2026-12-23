@@ -2,9 +2,11 @@
 mod banks;
 mod office;
 pub mod recognition;
+mod review;
 mod study;
 
-pub use banks::{ImportBatch, Question, Summary};
+pub use banks::{Question, Summary};
+pub use review::{Filter, Review};
 pub use office::{read as read_source, Source, Opened, Word};
 pub use recognition::{detect_header, Header};
 pub use rusqlite::{Error, Result};

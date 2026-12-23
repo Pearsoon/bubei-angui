@@ -13,17 +13,6 @@ fn sample() -> Question {
 }
 
 #[test]
-fn interrupted_batches_do_not_mix_banks() {
-    let mut batch = crate::ImportBatch::default();
-    assert!(batch.push("甲", vec![sample()], 0, false).unwrap().is_none());
-    assert!(batch.push("乙", vec![sample()], 1, true).is_err());
-    assert!(batch.push("甲", vec![sample()], 1, true).is_err());
-    assert!(batch.push("甲", vec![sample()], 0, false).unwrap().is_none());
-    assert_eq!(batch.push("甲", vec![sample()], 1, true).unwrap().unwrap().len(), 2);
-    assert!(batch.push("甲", vec![sample()], 2, true).is_err());
-}
-
-#[test]
 fn independent_banks_and_atomic_import() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     migrate(&mut db)?;
