@@ -4,8 +4,8 @@
 
 ## 在本机试用
 
-- 直接启动 `release/portable/bubei-angui.exe`。复制到另一台电脑时解压整个 `release/bubei-angui-windows-x64.zip`，不要单独拿走 EXE。
-- 安装版位于 `release/*-setup.exe`。两个版本都需要系统已有 WebView2 运行时，安装包不包含该运行时。
+- 本机打包后可启动 `release/portable/bubei-angui.exe`。实验包按提交保存在 `release/experiment-<提交号>/`，解压整个 `bubei-angui-windows-x64.zip` 后启动，保留同目录的 `portable.flag`。
+- Windows 安装包为 `*-setup.exe`。两个版本都需要系统已有 WebView2 运行时，安装包不包含该运行时。
 - 便携版通过同目录 `portable.flag` 识别，数据在 `data/study.sqlite3`。安装版使用系统应用本地目录（Windows 为 `%LOCALAPPDATA%/app.bubei.angui/`），两份记录独立。备份时先关闭应用。
 - 电脑内容区基准 400 × 800，按工作区上限缩小。使用「我的」里的加减按钮或 Ctrl + 滚轮缩放，Ctrl + 0 恢复默认比例。
 
@@ -77,10 +77,10 @@ Windows 构建在测试后复用 Release 测试程序，输出 BENCH 行和 Acti
 ## 代码入口
 
 - `src/App.vue`、`src/Home.vue`、`src/Practice.vue`：导航、首页和练习界面。
-- `src/Import.vue`、`src/importer.ts`：文件解析与预览。CSV 与粘贴表格共用 `src/delimited.ts`，以文本保留前导零及多行字段。识别逻辑位于 src/office.ts、src/tables.ts、src/textQuestions.ts 和 src/recognition.ts。
-- `src-tauri/core`：独立 Rust 库，和外壳共用 Cargo.lock。核心入口 `src/lib.rs` 提供 Store 和 read_source；`src/banks.rs` 管理题库、分批导入和统计，`src/office.rs` 负责原生文件读取与 Excel、旧版 Word 解析。
+- `src/Import.vue`、`src/importer.ts`、`src/recognition.ts`、`src/tables.ts`：文件选择、DOCX 的平台 XML 解析、手动映射与分页预览。翻页和修题共用 `preview_page`，题库名称复用首页摘要，重名由 SQLite 最终校验。
+- `src-tauri/core`：独立 Rust 库，和外壳共用 Cargo.lock。`src/office.rs` 读取文件，`src/recognition/` 识别表格与文本，`src/review.rs` 保留识别结果和筛选索引，`src/banks.rs` 在确认导入时单事务入库。
 - `src-tauri/src/lib.rs`：本地目录和共享命令。`desktop.rs` 只在桌面端编译，提供窗口缩放和模板保存。`picker.rs` 按目标选择桌面文件对话框或 Android 的 `PickerPlugin.kt`。
 - `vite.config.ts`：按构建目标裁掉桌面专用交互，选择 `src/desktop.css` 或 `src/android.css`。共用样式在 `src/style.css`。
 - `src/question.ts`：导入预览、练习和答题卡共用的题型、选项与答案表示。
 - `src-tauri/core/src/study.rs`：判分、练习轮次和统计。回归测试位于同目录的 study/tests.rs，基准测试位于 benchmarks.rs。
-- `src-tauri/core/src/init.sql`：基础表结构；`v2.sql` 支持多题库；`v3.sql` 按题库、模式保存练习进度；`v4.sql` 从旧记录重建题库统计，并保存自动跳题、延时和缩放。旧设置在首次启动时从本机 WebView 读取。数据库升级后不能直接用旧程序打开。后续改表需按 `user_version` 追加迁移。
+- `src-tauri/core/src/init.sql`：基础表结构；`v2.sql` 支持多题库；`v3.sql` 保存练习进度；`v4.sql` 重建题库统计并保存设置；`v5.sql` 为连续题号的顺序练习按访问保存题位。旧轮次和其他模式继续使用完整题序。数据库升级后不能直接用旧程序打开。后续改表需按 `user_version` 追加迁移。
