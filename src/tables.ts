@@ -1,34 +1,21 @@
+import { invoke } from '@tauri-apps/api/core'
+import headerPair from '../src-tauri/core/src/header-pair.txt?raw'
 import { labels, maxQuestions } from './question'
 import { check, kindOf, norm, type Entry } from './recognition'
 import { parseBlock, splitChoices } from './textQuestions'
 
-export interface Table { name:string; rows:string[][] }
+interface Header { row:number; columns:string[]; score:number; samples?:number[][] }
+export interface Table { name:string; rows:string[][]; header:Header }
 export const fields = ['题干','答案','题型','解析','选项',...labels]
-const aliases: Record<string,string> = {
-  试题题干:'题干',题目题干:'题干',题目:'题干',题目名称:'题干',题目内容:'题干',试题内容:'题干',题干内容:'题干',问题:'题干',问题描述:'题干',试题:'题干',内容:'题干',QUESTION:'题干',STEM:'题干',
-  题型名称:'题型',类型:'题型',题目类型:'题型',试题类型:'题型',TYPE:'题型',
-  参考选项:'选项',试题选项:'选项',备选项:'选项',候选项:'选项',选项内容:'选项',全部选项:'选项',答案选项:'选项',OPTIONS:'选项',
-  试题答案:'答案',题目答案:'答案',正确答案:'答案',标准答案:'答案',参考答案:'答案',正确选项:'答案',答案内容:'答案',ANSWER:'答案',KEY:'答案',
-  答案解析:'解析',试题解析:'解析',题目解析:'解析',解题思路:'解析',解析内容:'解析',解释:'解析',EXPLANATION:'解析',
-}
-function column(value:string) {
-  if (value.length>100) return ''
-  const name=norm(value).replace(/\(.*?\)|【.*?】|[*:]/g,'').replace(/[.、]$/,'')
-  const letter = name.match(/^(?:选项|选项内容|答案|OPTION)?([A-H1-8一二三四五六七八])(?:选项|项|选项内容|内容)?$/)?.[1]
-  if (letter) return labels[Number(letter)-1] || labels['一二三四五六七八'.indexOf(letter)] || letter
-  return fields.includes(name) ? name : Object.hasOwn(aliases,name) ? aliases[name] : ''
+// Excel arrives preclassified. For other sources pass only possible header cells.
+export function headers(tables:string[][][]) {
+  const samples=tables.map(rows=>rows.slice(0,50).map(row=>
+    row.map(value=>value.length>100 ? '' : value.normalize('NFKC'))))
+  return invoke<Header[]>('detect_headers',{samples})
 }
 
 export function detect(table:Table) {
-  let best=0, row=-1
-  const rows=table.rows
-  rows.slice(0,50).forEach((values,i)=>{
-    const names=values.map(column)
-    const score = (names.includes('题干')?5:0) + (names.includes('答案')?3:0)
-      + (names.includes('选项') || names.includes('A') && names.includes('B') ? 2:0)
-    if (names.includes('题干') && score>best) { best=score; row=i }
-  })
-  return {row,columns:rows[row]?.map(column) || [],score:best}
+  return table.header
 }
 
 // Prefer a populated bank over a cover sheet or an empty template. Ties keep workbook order.
@@ -37,8 +24,10 @@ export function preferredSheet(tables:Table[], hasText:boolean) {
   for (const [index,table] of tables.entries()) {
     const {row,columns,score}=detect(table)
     const stem=columns.indexOf('题干')
-    if (stem<0 || !table.rows.some((r,i)=>i>row && r[stem])) continue
-    const rank=columnProblem(columns) ? 1 : score
+    const samples=table.header.samples
+    if (stem<0 || !score || (!samples && !table.rows.some((r,i)=>i>row && r[stem]))) continue
+    const active=samples ? columns.map((c,i)=>samples[i]?.length ? c : '') : columns
+    const rank=columnProblem(active) ? 1 : score
     if (rank>best) { best=rank; selected=index }
     if (best===10) break
   }
@@ -54,8 +43,16 @@ function columnLetter(index:number) {
 
 // Keep original indices: a sparse header or an empty column must not shift answers.
 export function dataColumns(table:Table, header:number) {
+  const suggested=header===table.header.row ? table.header.columns : []
   const samples = new Map<number,string[]>()
-  for (let r=header+1; r<table.rows.length; r++) {
+  const native=header===table.header.row && table.header.samples
+  if (native) {
+    native.forEach((indices,i)=>{
+      if (indices.length) samples.set(i,indices.map(r=>table.rows[r][i]))
+    })
+  } else for (let r=header+1; r<table.rows.length; r++) {
+    if (header>=0 && table.rows[r].length===table.rows[header].length &&
+        table.rows[r].every((cell,i)=>cell===table.rows[header][i])) continue
     table.rows[r].forEach((cell,i)=>{
       if (!cell) return
       const values=samples.get(i)
@@ -65,7 +62,7 @@ export function dataColumns(table:Table, header:number) {
   }
   return [...samples].sort(([a],[b])=>a-b).map(([index,values])=>{
     const heading=table.rows[header]?.[index] || ''
-    return {index,letter:columnLetter(index),heading,values,field:column(heading)}
+    return {index,letter:columnLetter(index),heading,values,field:suggested[index] || ''}
   })
 }
 
@@ -91,6 +88,9 @@ export function columnProblem(columns:string[]) {
   return ''
 }
 
+const [stems,keys]=headerPair.trim().split(/\r?\n/).map(line=>new Set(line.split(' ')))
+const heading=(s:string)=>s.length>100 ? '' : norm(s).replace(/\(.*?\)|【.*?】|[*:]/g,'').replace(/[.、]$/,'')
+
 export function tableEntries(table:Table, headerIndex:number, columns:string[]): Entry[] {
   const out:Entry[]=[]
   const error=columnProblem(columns)
@@ -104,9 +104,9 @@ export function tableEntries(table:Table, headerIndex:number, columns:string[]):
     const row=table.rows[i]
     const cell=(key:string)=>row[indices.get(key) ?? -1] || ''
     if (!row.some((text,j)=>text && columns[j])) continue
-    if (column(cell('题干'))==='题干' && column(cell('答案'))==='答案') continue
     const source=table.name+' · 第 '+(i+1)+' 行'
     const stem=cell('题干'), kind=cell('题型'), answer=cell('答案'), explanation=cell('解析')
+    if (answer && keys.has(heading(answer)) && stems.has(heading(stem))) continue
     const combined=cell('选项')
     let choices:string[]
     let problem=''

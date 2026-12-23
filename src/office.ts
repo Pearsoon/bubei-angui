@@ -26,13 +26,14 @@ export function unpack(buffer: ArrayBuffer) {
   const source: Source = { text, notice: field(), tables: [] }
   while (pos < buffer.byteLength) {
     const sheet = field()
+    const header = JSON.parse(field())
     const rows: string[][] = []
     for (let r = count(); r > 0; r--) {
       const row: string[] = []
       for (let c = count(); c > 0; c--) row.push(field())
       rows.push(row)
     }
-    source.tables.push({ name: sheet, rows })
+    source.tables.push({ name: sheet, rows, header })
   }
   return { name, source }
 }

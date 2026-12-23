@@ -4,7 +4,7 @@ import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
 import { pasted, pickSource, type Source } from './importer'
-import { columnProblem, dataColumns, detect, fieldName, fields, preferredSheet, tableEntries } from './tables'
+import { columnProblem, dataColumns, detect, fieldName, fields, headers, preferredSheet, tableEntries } from './tables'
 import { textEntries } from './textQuestions'
 import { answerLetters, labels, questionKinds } from './question'
 import { check, kindOf, type Draft, type Entry, type Question } from './recognition'
@@ -98,6 +98,18 @@ function suggestColumns() {
   for (const col of populated.value) next[col.index]=col.field
   columns.value=next
 }
+async function changeStart() {
+  if (!table.value) return
+  suggestColumns()
+  const index=headerIndex.value
+  if (index<0 || index===detect(table.value).row) return
+  busy.value=true
+  try {
+    const [header]=await headers([[table.value.rows[index]]])
+    for (const col of populated.value) columns.value[col.index]=header.columns[col.index] || ''
+  } catch(e) { failure.value=String(e) }
+  finally { busy.value=false }
+}
 function setStep(mapping:boolean) {
   showColumns.value=mapping
   failure.value=''
@@ -163,7 +175,7 @@ async function loadSource() {
   busy.value=true
   notice.value=failure.value=''
   try {
-    const file=paste.value ? { name:'粘贴题库', source:pasted(raw.value) } : await pickSource()
+    const file=paste.value ? { name:'粘贴题库', source:await pasted(raw.value) } : await pickSource()
     if (!file) return
     filename.value=file.name
     title.value=filename.value.replace(/\.[^.]*$/,'').trim().slice(0,60) || '新题库'
@@ -264,7 +276,7 @@ async function save() {
       </select>
       <div v-if="table && showColumns" class="mapping">
         <label class="start-row">第一道题
-          <select v-model="headerIndex" aria-label="第一道题所在行" @change="suggestColumns">
+          <select v-model="headerIndex" aria-label="第一道题所在行" @change="changeStart">
             <option v-if="headerIndex+1>=table.rows.length" :value="headerIndex" disabled>未找到题目</option>
             <option v-for="(row,i) in table.rows.slice(0,51)" :key="i" :value="i-1">第 {{i+1}} 行 · {{row.filter(Boolean).join(' ').slice(0,32) || '空行'}}</option>
           </select>

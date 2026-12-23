@@ -53,6 +53,13 @@ fn study_workload() -> Result<()> {
     assert_eq!((sheet.len(), sheet[21], sheet[22]), (10_000, 1, 0));
     measure("sheet_10000", || db.answer_sheet(bank, mode).unwrap());
     let template = include_bytes!("../../template.xlsx");
+    let mut sample = vec![vec!["练习说明".to_string(); 12]; 49];
+    sample.push(["题目", "选项一", "选项二", "正确答案（必填）"].map(String::from).to_vec());
+    assert_eq!(detect_header(&sample).score, 10);
+    measure("header_50", || detect_header(black_box(&sample)));
+    let mut table = vec![sample.pop().unwrap()];
+    table.extend(rows.iter().map(|q| vec![q.stem.clone(), "甲".into(), "乙".into(), "B".into()]));
+    measure("profile_10000", || recognition::profile(black_box(&table)));
     measure("xlsx_template", || read_source("sample.xlsx", &template[..]).unwrap());
     Ok(())
 }

@@ -27,6 +27,14 @@ async fn pick_source(window: tauri::WebviewWindow) -> DbReply {
     .await
 }
 
+#[tauri::command]
+async fn detect_headers(samples: Vec<Vec<Vec<String>>>) -> DbReply {
+    run_task(Box::new(move || {
+        let headers: Vec<_> = samples.iter().map(|rows| bubei_core::detect_header(rows)).collect();
+        headers.body().map_err(|_| "无法识别表头")
+    })).await
+}
+
 struct Database(Arc<Mutex<Store>>);
 
 impl Database {
@@ -156,6 +164,7 @@ pub fn run() {
             #[cfg(desktop)]
             desktop::save_template,
             pick_source,
+            detect_headers,
             import_bank,
             bank_titles,
             select_bank,

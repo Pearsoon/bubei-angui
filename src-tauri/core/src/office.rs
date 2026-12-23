@@ -62,6 +62,8 @@ pub fn read(name: &str, reader: impl Read) -> Result<Vec<u8>> {
     field(&mut out, source.notice);
     for table in source.tables {
         field(&mut out, &table.name);
+        let header = crate::recognition::profile(&table.rows);
+        field(&mut out, &serde_json::to_string(&header).map_err(|_| INVALID)?);
         out.extend_from_slice(&(table.rows.len() as u32).to_le_bytes());
         for row in table.rows {
             out.extend_from_slice(&(row.len() as u32).to_le_bytes());

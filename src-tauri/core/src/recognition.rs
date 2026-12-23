@@ -1,0 +1,164 @@
+//! Header inference for native workbooks and bounded samples from the WebView.
+use serde::Serialize;
+
+const LETTERS: [&str; 8] = ["A", "B", "C", "D", "E", "F", "G", "H"];
+
+fn column(value: &str) -> &'static str {
+    if value.is_empty() || value.len() > 400 || value.encode_utf16().count() > 100 {
+        return "";
+    }
+    let mut name = String::with_capacity(value.len());
+    for ch in value.chars() {
+        let c = match ch {
+            '！'..='～' => char::from_u32(ch as u32 - 0xfee0).unwrap(),
+            '①'..='⑧' => (b'1' + (ch as u32 - '①' as u32) as u8) as char,
+            _ => ch,
+        };
+        if !c.is_whitespace() && !matches!(c, '*' | ':' | '\u{feff}') {
+            name.push(c.to_ascii_uppercase());
+        }
+    }
+    for (open, close) in [('(', ')'), ('【', '】')] {
+        while let Some(start) = name.find(open) {
+            let Some(end) = name[start..].find(close) else { break };
+            name.replace_range(start..start + end + close.len_utf8(), "");
+        }
+    }
+    let name = name.trim_end_matches(['.', '、']);
+    // The preview uses the same vocabulary to skip repeated headers.
+    for line in include_str!("header-pair.txt").lines() {
+        if line.split_ascii_whitespace().any(|word| word == name) {
+            return line.split_ascii_whitespace().next().unwrap();
+        }
+    }
+    match name {
+        "题型" | "题型名称" | "类型" | "题目类型" | "试题类型" | "TYPE" => "题型",
+        "选项" | "参考选项" | "试题选项" | "备选项" | "候选项" | "选项内容" | "全部选项"
+        | "答案选项" | "OPTIONS" => "选项",
+        "解析" | "答案解析" | "试题解析" | "题目解析" | "解题思路" | "解析内容"
+        | "解释" | "EXPLANATION" => "解析",
+        _ => {
+            let rest = ["选项内容", "选项", "答案", "OPTION"].iter()
+                .find_map(|&p| name.strip_prefix(p)).unwrap_or(name);
+            let Some(c) = rest.chars().next() else { return "" };
+            if !matches!(&rest[c.len_utf8()..], "" | "选项" | "项" | "选项内容" | "内容") {
+                return "";
+            }
+            match c {
+                'A'..='H' => LETTERS[(c as u8 - b'A') as usize],
+                '1'..='8' => LETTERS[(c as u8 - b'1') as usize],
+                _ => "一二三四五六七八".chars().position(|n| n == c).map_or("", |i| LETTERS[i]),
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct Header {
+    pub row: i32,
+    pub score: u8,
+    pub columns: Vec<&'static str>,
+    // Row indices only: never send duplicate copies of long cell strings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    samples: Option<Vec<Vec<usize>>>,
+}
+
+// A title such as “题目” alone must not outrank a populated answer table.
+// Stop at the first complete header; repeated headers must not drop earlier rows.
+pub fn detect_header(rows: &[Vec<String>]) -> Header {
+    let mut best = Header { row: -1, score: 0, columns: Vec::new(), samples: None };
+    for (i, row) in rows.iter().take(50).enumerate() {
+        let columns: Vec<_> = row.iter().map(|s| column(s)).collect();
+        if !columns.contains(&"题干") {
+            // A manually selected header may contain only options and an answer.
+            if rows.len() == 1 {
+                best.columns = columns;
+            }
+            continue;
+        }
+        let options = columns.contains(&"选项") || columns.contains(&"A") && columns.contains(&"B");
+        let score = 5 + 3 * u8::from(columns.contains(&"答案")) + 2 * u8::from(options);
+        if score > best.score {
+            best = Header { row: i as i32, score, columns, samples: None };
+            if score == 10 {
+                break;
+            }
+        }
+    }
+    best
+}
+
+// A complete workbook is available locally. Sample even late, sparse columns and
+// rank sheets by populated fields, not by unused headings in a template.
+pub(crate) fn profile(rows: &[Vec<String>]) -> Header {
+    let mut header = detect_header(rows);
+    let mut samples: Vec<Vec<usize>> = Vec::new();
+    for (r, row) in rows.iter().enumerate().skip((header.row + 1) as usize) {
+        if header.row >= 0 && row == &rows[header.row as usize] {
+            continue;
+        }
+        if samples.len() < row.len() {
+            samples.resize_with(row.len(), Vec::new);
+        }
+        for (i, cell) in row.iter().enumerate() {
+            let pair = &mut samples[i];
+            if pair.len() < 2 && !cell.is_empty() && (pair.is_empty() || rows[pair[0]][i] != *cell) {
+                pair.push(r);
+            }
+        }
+    }
+    let filled = |name| header.columns.iter().zip(&samples)
+        .any(|(&field, data)| field == name && !data.is_empty());
+    let options = filled("选项") || filled("A") && filled("B");
+    header.score = if !filled("题干") {
+        0
+    } else {
+        5 + 3 * u8::from(filled("答案")) + 2 * u8::from(options)
+    };
+    header.samples = Some(samples);
+    header
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headers_keep_positions_and_first_complete_match() {
+        let header = ["专业", " 试题题干 *", "", "选项一", "选项ｂ内容", "试题答案（必填）", "解析"]
+            .map(String::from).to_vec();
+        let result = detect_header(&[vec!["题目".into()], header.clone(), header]);
+        assert_eq!((result.row, result.score), (1, 10));
+        assert_eq!(result.columns, ["", "题干", "", "A", "B", "答案", "解析"]);
+        assert_eq!(column("Ｏｐｔｉｏｎ ③"), "C");
+        assert_eq!(column("答案选项"), "选项");
+        assert_eq!(column("A.甲"), "");
+    }
+
+    #[test]
+    fn rank_real_data_and_keep_late_columns() {
+        let mut rows = vec![["题干", "A", "B", "答案"].map(String::from).to_vec()];
+        rows.push(rows[0].clone());
+        assert_eq!(profile(&rows).score, 0);
+        rows.pop();
+        rows.push(vec!["说明".into()]);
+        assert_eq!(profile(&rows).score, 5);
+        rows.push(["甲", "1", "2", "A", "", "说明"].map(String::from).to_vec());
+        rows.push(["乙", "1", "3", "A"].map(String::from).to_vec());
+        let result = profile(&rows);
+        assert_eq!(result.score, 10);
+        let samples = result.samples.unwrap();
+        assert_eq!(samples[1], [2]);
+        assert_eq!(samples[2], [2, 3]);
+        assert!(samples[4].is_empty());
+        assert_eq!(samples[5], [2]);
+    }
+
+    #[test]
+    fn no_header_does_not_consume_first_question() {
+        let mut rows = vec![vec!["问题是什么？".into(), "B".into()]; 50];
+        rows.push(vec!["题干".into(), "答案".into()]);
+        assert_eq!(detect_header(&rows).row, -1);
+        assert_eq!(detect_header(&rows[1..]).row, 49);
+    }
+}

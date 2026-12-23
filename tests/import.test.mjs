@@ -6,15 +6,29 @@ const { module: { readSource: decodeSource, pasted } } = await runnerImport('./s
 const readSource = async file => decodeSource(file.name, new Uint8Array(await file.arrayBuffer()))
 const { module: { unpack } } = await runnerImport('./src/office.ts')
 
+// The recognition rules are tested in bubei-core. Supply explicit IPC responses here.
+const absent = {row:-1,columns:[],score:0}
+const combined = {row:0,columns:['题干','选项','答案'],score:10}
+globalThis.window = { __TAURI_INTERNALS__: { invoke(command,{samples}) {
+  assert.equal(command,'detect_headers')
+  return samples.map(rows=>{
+    assert.ok(rows.length<=50 && rows.every(row=>row.every(s=>s.length<=100)))
+    const key=rows[0].join('|')
+    if (key==='题目|选项|答案|解析') return {...combined,columns:[...combined.columns,'解析']}
+    if (key==='题干|选项|答案') return combined
+    return absent
+  })
+}}}
+
 test('原生导入保留空行、空列、特殊字符及多个工作表', () => {
   const num = n => Buffer.from([n,0,0,0])
   const str = s => Buffer.concat([num(Buffer.byteLength(s)),Buffer.from(s)])
   const packet = Buffer.concat([str('试题.xls'),Buffer.from([1]),str(''),str('提示'),
-    str('一'),num(2),num(0),num(2),str(''),str('题\n干\t𠮷'),str('二'),num(1),num(1),str('A')])
+    str('一'),str(JSON.stringify(absent)),num(2),num(0),num(2),str(''),str('题\n干\t𠮷'),str('二'),str(JSON.stringify(absent)),num(1),num(1),str('A')])
   const {name,source} = unpack(Uint8Array.from(packet).buffer)
   assert.equal(name,'试题.xls')
   assert.equal(source.notice,'提示')
-  assert.deepEqual(source.tables,[{name:'一',rows:[[],['','题\n干\t𠮷']]},{name:'二',rows:[['A']]}])
+  assert.deepEqual(source.tables,[{name:'一',header:absent,rows:[[],['','题\n干\t𠮷']]},{name:'二',header:absent,rows:[['A']]}])
   assert.throws(()=>unpack(Uint8Array.from(packet.subarray(0,-1)).buffer))
 })
 const { module: { textEntries } } = await runnerImport('./src/textQuestions.ts')
@@ -46,7 +60,7 @@ test('括号、题后和文末答案交叉核对，保留正常选项标记和�
 })
 
 test('表格：反向判断选项、合并选项、跳号和混用列', () => {
-  const table = {name:'试题',rows:[['题目','选项','正确答案'],['判断','A.错 B.对','对'],['数字','A.1.2 B.3 C.4','A、C'],['跳号','A.甲 C.乙','A']]}
+  const table = {name:'试题',header:combined,rows:[['题目','选项','正确答案'],['判断','A.错 B.对','对'],['数字','A.1.2 B.3 C.4','A、C'],['跳号','A.甲 C.乙','A']]}
   const { row, columns } = detect(table)
   const entries = tableEntries(table, row, columns)
   assert.deepEqual(entries.map(e => e.question?.answer), [1,5,undefined])
@@ -55,7 +69,7 @@ test('表格：反向判断选项、合并选项、跳号和混用列', () => {
 })
 
 test('只展示有数据的列，忽略专业，保留空列之后的列号和后续行的解析', () => {
-  const table = {name:'试题',rows:[
+  const table = {name:'试题',header:{...combined,columns:['','题干','','选项','答案']},rows:[
     ['专业','题干','空列','全部选项','答案'],
     ['甲','第一题','','A.甲 B.乙','B'],
     ['乙','第二题','','A.丙 B.丁','A','第二题的解析'],
@@ -72,8 +86,18 @@ test('只展示有数据的列，忽略专业，保留空列之后的列号和�
   assert.equal(rows[1].question.explanation,'第二题的解析')
 })
 
+test('原生列样本与手动扫描一致，说明页不抢占题库，重复表头保留原行号', () => {
+  const first=['题目','选项','正确答案']
+  const rows=[first,['甲','A.1 B.2','B'],first,['乙','A.1 B.2','A']]
+  const table={name:'题库',rows,header:{...combined,samples:[[1,3],[1],[1,3]]}}
+  const cover={name:'说明',rows:[first,['说明']],header:{...combined,score:5,samples:[[1]]}}
+  assert.equal(preferredSheet([cover,table],false),1)
+  assert.deepEqual(dataColumns(table,0),dataColumns({...table,header:combined},0))
+  assert.deepEqual(tableEntries(table,0,combined.columns).map(e=>e.draft.source),['题库 · 第 2 行','题库 · 第 4 行'])
+})
+
 test('无表头时第一行也是题目，选项按用途排序，重复或不连续的列不能导入', () => {
-  const table = {name:'无表头',rows:[['甲题','B.乙','A.甲','A'],['乙题','丁','丙','B']]}
+  const table = {name:'无表头',header:absent,rows:[['甲题','B.乙','A.甲','A'],['乙题','丁','丙','B']]}
   const {row} = detect(table)
   assert.equal(row,-1)
   const rows = tableEntries(table,row,['题干','B','A','答案'])
@@ -117,15 +141,16 @@ test('选项空缺、超过八项和解析后另写冲突答案要确认', () =>
 
 test('跳过空模板，自动识别选项列，并核对题干、选项前缀和答案列', () => {
   const header=['试题题干','选项一','选项B内容','试题答案（必填）']
-  const table={name:'试题',rows:[header,
+  const detected={...combined,columns:['题干','A','B','答案']}
+  const table={name:'试题',header:detected,rows:[header,
     ['第一题（B）','Ａ．甲','（Ｂ）乙','B'],
     ['第二题（A）','甲','乙','B'],
     ['第三题','B.位置错了','A.乙','A'],
     ['第四题（B）','甲','乙',''],
     ['单位为安培（A）。','甲','乙','B'],
   ]}
-  assert.equal(preferredSheet([{name:'模板',rows:[header]},table],false),1)
-  assert.equal(preferredSheet([{name:'模板',rows:[header]}],true),-1)
+  assert.equal(preferredSheet([{name:'模板',header:detected,rows:[header]},table],false),1)
+  assert.equal(preferredSheet([{name:'模板',header:detected,rows:[header]}],true),-1)
   const {row,columns}=detect(table)
   const rows=tableEntries(table,row,columns)
   assert.deepEqual(rows[0].question.choices,['甲','乙'])
@@ -143,10 +168,10 @@ test('TXT 文件识别 UTF-16 与国标编码，表格粘贴保留无表头的�
     const {text}=await readSource(file)
     assert.equal(textEntries(text)[0].question.answer,0)
   }
-  const {tables}=pasted('甲题\t甲\t乙\tB\n乙题\t丙\t丁\tA')
+  const {tables}=await pasted('甲题\t甲\t乙\tB\n乙题\t丙\t丁\tA')
   assert.equal(detect(tables[0]).row,-1)
   assert.equal(tables[0].rows[0][0],'甲题')
-  assert.equal(pasted('1. 甲题\tA.甲\tB.乙\t答案：B\n2. 乙题\tA.丙\tB.丁\t答案：A').tables.length,0)
+  assert.equal((await pasted('1. 甲题\tA.甲\tB.乙\t答案：B\n2. 乙题\tA.丙\tB.丁\t答案：A')).tables.length,0)
 })
 
 test('CSV 引号中的逗号和换行不能截断题目，空文件给出明确提示', async () => {
@@ -168,7 +193,7 @@ test('分隔文本保留空列、字面值、转义引号和多行字段，拒�
       ['题干','A','B','解析','答案'],['他说"甲,乙"','001','=2+1','','A'],
     ])
   }
-  const [table]=pasted('题干\t选项\t答案\n"跨行\n题干"\t"A.甲\t乙\nB.丙"\tB').tables
+  const [table]=(await pasted('题干\t选项\t答案\n"跨行\n题干"\t"A.甲\t乙\nB.丙"\tB')).tables
   assert.deepEqual(table.rows[1],['跨行\n题干','A.甲\t乙\nB.丙','B'])
   await assert.rejects(source(header+'\n"甲;乙'),/引号/)
   await assert.rejects(source(header+'\n"甲"乙;丙'),/引号/)

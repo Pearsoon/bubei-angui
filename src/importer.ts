@@ -2,7 +2,7 @@ import { delimited } from './delimited'
 import { unzipSync } from 'fflate'
 import { invoke } from '@tauri-apps/api/core'
 import { unpack } from './office'
-import { detect, type Table } from './tables'
+import { headers, type Table } from './tables'
 
 export interface Source { tables:Table[]; text:string; notice?:string }
 function decode(bytes:Uint8Array) {
@@ -66,7 +66,7 @@ function listPrefix(bytes?:Uint8Array) {
   }
 }
 
-function word(files:Record<string,Uint8Array>):Source {
+async function word(files:Record<string,Uint8Array>):Promise<Source> {
   if (!files['word/document.xml']) throw Error('缺少 Word 正文，请另存为 .docx')
   const doc=xml(files['word/document.xml'])
   const body=all(doc,'body')[0]
@@ -84,22 +84,30 @@ function word(files:Record<string,Uint8Array>):Source {
     }
     return prefix(p,s.trim())
   }
-  const tables:Table[]=[], lines:string[]=[]
+  const tables:Table[]=[], blocks:(string|string[][])[]=[]
   // Content controls may wrap whole paragraphs or tables; never read their cells twice.
   for (const el of Array.from(body.querySelectorAll('p, tbl'))) {
     if (el.namespaceURI!==body.namespaceURI || el.parentElement?.closest('tbl, p, del')) continue
-    if (el.localName==='p') lines.push(paragraph(el))
+    if (el.localName==='p') blocks.push(paragraph(el))
     if (el.localName!=='tbl') continue
     const rows=all(el,'tr').map(tr=>all(tr,'tc').map(td=>all(td,'p').map(paragraph).join('\n').trim()))
-    const table={name:'表格 '+(tables.length+1),rows}
-    if (detect(table).score>=5) tables.push(table)
-    else lines.push(...rows.map(row=>row.join(' ')))
+    blocks.push(rows)
+  }
+  const samples=blocks.filter(block=>typeof block!=='string')
+  const results=samples.length ? await headers(samples) : []
+  const lines:string[]=[]
+  let index=0
+  for (const block of blocks) {
+    if (typeof block==='string') { lines.push(block); continue }
+    const header=results[index++]
+    if (header.row>=0) tables.push({name:'表格 '+(tables.length+1),rows:block,header})
+    else for (const row of block) lines.push(row.join(' '))
   }
   return {text:lines.join('\n').trim(),tables,notice:all(doc,'drawing').length || all(doc,'pict').length
     ? '文档含图片，本次只读取文字，请核对图示题。' : ''}
 }
 
-export function pasted(text:string):Source {
+export async function pasted(text:string):Promise<Source> {
   if (text.length>8000000) throw Error('内容过长，请拆分后识别')
   if (text.includes('\t')) {
     let rows:string[][]
@@ -109,12 +117,12 @@ export function pasted(text:string):Source {
       if (text.split('\n',1)[0].includes('\t')) throw e
       return {tables:[],text}
     }
-    const table={name:'表格',rows}
+    const [header]=await headers([rows])
     const filled=rows.filter(row=>row.some(Boolean))
     const rectangular=filled.length>=2 && filled[0].length>=3 &&
       filled.every(row=>row.length===filled[0].length && row.filter(Boolean).length>=2 &&
         !row.some(cell=>/(?:答案|解析)\s*[:：】\]]/.test(cell)))
-    if (detect(table).score>=5 || rectangular) return {tables:[table],text:''}
+    if (header.row>=0 || rectangular) return {tables:[{name:'表格',rows,header}],text:''}
   }
   return {tables:[],text}
 }
@@ -124,10 +132,10 @@ export async function pickSource() {
   const buffer = result instanceof ArrayBuffer ? result : Uint8Array.from(result).buffer
   if (!buffer.byteLength) return
   const file = unpack(buffer)
-  return { name:file.name, source:file.source ?? readSource(file.name, file.bytes!) }
+  return { name:file.name, source:file.source ?? await readSource(file.name, file.bytes!) }
 }
 
-export function readSource(name:string, bytes:Uint8Array):Source {
+export async function readSource(name:string, bytes:Uint8Array):Promise<Source> {
   if (!bytes.length) throw Error('文件为空')
   const ext=name.split('.').pop()?.toLowerCase()
   if (ext==='txt') return pasted(decode(bytes))
@@ -135,7 +143,8 @@ export function readSource(name:string, bytes:Uint8Array):Source {
     const content=decode(bytes)
     const hint=content.match(/^sep=([,;\t])(?:\r\n?|\n)/i)
     const rows=hint ? delimited(content.slice(hint[0].length),hint[1]) : delimited(content)
-    return {tables:[{name:'CSV',rows}],text:''}
+    const [header]=await headers([rows])
+    return {tables:[{name:'CSV',rows,header}],text:''}
   }
   const zip=bytes[0]===80 && bytes[1]===75
   if (zip) {
