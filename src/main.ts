@@ -4,6 +4,7 @@ import App from './App.vue'
 import MainTabs from './MainTabs.vue'
 import PracticeSession from './PracticeSession.vue'
 import { initSettings } from './appState'
+import { allowPageNavigation } from './navigation'
 import './style.css'
 import 'platform.css'
 
@@ -18,4 +19,5 @@ const router = createRouter({
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
+router.beforeEach(allowPageNavigation)
 void initSettings().then(() => createApp(App).use(router).mount('#app'))

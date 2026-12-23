@@ -128,7 +128,7 @@ onUnmounted(() => window.removeEventListener('resize', resize))
     <section ref="viewport" class="scroll dialog-scroll" tabindex="0" aria-label="按题号选题" @scroll="scroll"
       :style="{ height: Math.min(fullHeight, maxHeightRem) + 'rem', '--heading': headingRem + 'rem', '--group-gap': gapRem + 'rem' }">
       <section v-for="group in visible" :key="group.name" class="group" :aria-label="group.name">
-        <h3 v-if="grouped" :class="{ pinned: group.height + headingRem > viewportHeightRem }">{{ group.name }}<small>{{ group.matches.length }} 题</small></h3>
+        <h3 v-if="grouped" :class="{ pinned: viewportHeightRem >= headingRem + rowRem && group.height + headingRem > viewportHeightRem }">{{ group.name }}<small>{{ group.matches.length }} 题</small></h3>
         <section class="grid" :style="{
           height: group.height + 'rem',
           paddingTop: group.offset + 'rem',

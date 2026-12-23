@@ -3,7 +3,29 @@ import test from 'node:test'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { runnerImport } from 'vite'
 
-const { module: { goBack } } = await runnerImport('./src/navigation.ts')
+const { module: { goBack, allowPageNavigation } } = await runnerImport('./src/navigation.ts')
+
+test('后退只取消最上层弹窗，忙碌时保留弹窗，不跳过当前页面', async t => {
+  const history = createMemoryHistory()
+  const router = createRouter({ history, routes: [{ path:'/:pathMatch(.*)*', component:{} }] })
+  await router.push('/')
+  await router.push('/me')
+  const dialog = new EventTarget()
+  let open = true
+  dialog.close = () => { open = false }
+  globalThis.document = { querySelector: () => open ? dialog : null }
+  t.after(() => { delete globalThis.document })
+  router.beforeEach(allowPageNavigation)
+  dialog.addEventListener('cancel', event => event.preventDefault(), { once:true })
+  await router.replace('/')
+  assert.equal(open,true)
+  assert.equal(history.location,'/me')
+  await router.replace('/')
+  assert.equal(open,false)
+  assert.equal(history.location,'/me')
+  await router.replace('/')
+  assert.equal(history.location,'/')
+})
 
 test('逐层返回来源页，不重复插入来源，直接打开时回首页', async () => {
   for (const path of [

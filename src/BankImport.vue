@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { goBack } from './navigation'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
@@ -35,6 +35,9 @@ const mappingError = computed(()=>populated.value.length ? columnProblem(columns
 const content = ref<HTMLElement>()
 let appliedMapping: { header:Header, columns:string[], manual:boolean } | undefined
 let hasEdits = false
+let titleEdited = false
+let editorDirty = false
+let imported = false
 type Review = Awaited<ReturnType<typeof recognize>>
 const review = shallowRef<Review>()
 let revision=0
@@ -52,16 +55,24 @@ let editIndex = -1
 const editError = ref('')
 
 const confirmChange = shallowRef<(ok: boolean) => void>()
-function confirmDiscardEdits() {
+function confirmDiscardEdits(dirty = hasEdits) {
   if (confirmChange.value) return false
-  if (!hasEdits) return true
+  if (!dirty) return true
   return new Promise<boolean>(resolve => { confirmChange.value = resolve })
 }
 function resolveConfirmation(ok: boolean) {
   confirmChange.value?.(ok)
   confirmChange.value = undefined
 }
-onBeforeRouteLeave(() => !busy.value && confirmDiscardEdits())
+async function cancelEdit() {
+  if (!busy.value && await confirmDiscardEdits(editorDirty)) dialog.value?.close()
+}
+async function discardPasteAndLeave() {
+  if (!await confirmDiscardEdits(true)) return
+  pastedText.value=''
+  await nextTick()
+  goBack(router)
+}
 onMounted(async()=>{
   try { await loadBanks(false) }
   catch { failure.value = '未能读取本地题库' }
@@ -78,8 +89,9 @@ function closeSource() {
 }
 onUnmounted(closeSource)
 async function reset() {
-  if (busy.value || !await confirmDiscardEdits()) return
+  if (busy.value || !await confirmDiscardEdits(hasEdits || titleEdited)) return
   hasEdits=false
+  titleEdited=false
   title.value=''
   void closeSource()
   source.value=undefined
@@ -123,12 +135,19 @@ function setMappingStep(mapping:boolean) {
   failure.value=''
   if (content.value) content.value.scrollTop=0
 }
-function back() {
-  if (!source.value) return goBack(router)
-  if (!showColumns.value) return reset()
-  setHeader(appliedMapping?.header ?? table.value?.header, appliedMapping?.columns)
-  setMappingStep(false)
-}
+// Registered after the shared dialog guard so Back consumes just one layer.
+onUnmounted(router.beforeEach((_to, from) => {
+  if (from.name !== 'import' || imported) return true
+  if (busy.value) return false
+  if (!source.value) {
+    if (!pastedText.value.trim()) return true
+    void discardPasteAndLeave()
+  } else if (showColumns.value) {
+    setHeader(appliedMapping?.header ?? table.value?.header, appliedMapping?.columns)
+    setMappingStep(false)
+  } else void reset()
+  return false
+}))
 async function parseEntries(initial?:Review) {
   failure.value=''
   if (appliedMapping && appliedMapping.header.row === headerIndex.value &&
@@ -190,6 +209,7 @@ async function loadSource() {
   finally { busy.value=false }
 }
 function editQuestion(e:Entry) {
+  editorDirty=false
   editIndex=e.index
   edit.value={...e.draft,choices:[...e.draft.choices]}
   editError.value=e.issue || ''
@@ -218,6 +238,7 @@ async function save() {
   failure.value=''
   try {
     await invoke('import_bank',{revision,title:title.value.trim(),skip:skipIssues.value})
+    imported=true
     revision=0
     hasEdits=false
   } catch {
@@ -230,7 +251,7 @@ async function save() {
 </script>
 <template>
   <header class="bar">
-    <button :disabled="busy" aria-label="返回" @click="back"><ChevronLeft /></button>
+    <button :disabled="busy" aria-label="返回" @click="goBack(router)"><ChevronLeft /></button>
     {{showColumns ? '确认每列内容' : source ? '核对题库' : '导入题库'}}<span />
   </header>
   <main ref="content" class="importer" :inert="busy">
@@ -286,7 +307,7 @@ async function save() {
         <button v-if="populated.length || headerIndex>=0" class="textlink" @click="setMappingStep(true)">手动选择列</button>
       </template>
       <template v-else-if="review">
-        <label class="bank-input">题库名称<input v-model="title" maxlength="60" placeholder="请输入题库名称" :disabled="busy"></label>
+        <label class="bank-input">题库名称<input v-model="title" @input="titleEdited=true" maxlength="60" placeholder="请输入题库名称" :disabled="busy"></label>
         <p v-if="duplicateTitle" class="problem" role="alert">已有同名题库，请换个名字。</p>
         <h2>可导入 {{review.valid}} 题</h2>
         <p>{{counts}}</p>
@@ -297,7 +318,7 @@ async function save() {
         </div>
         <p v-if="review.warnings" class="caution">有 {{review.warnings}} 题选项重复，将按原答案字母保留。</p>
         <p v-if="review.issues && !skipIssues" class="problem">{{review.valid ? '请修正待处理题目，或勾选下方跳过。' : '请先修正待处理题目。'}}</p>
-        <div v-if="table && (!review.valid || review.filter==='issue' || appliedMapping?.manual)" class="import-line">
+        <div v-if="table" class="import-line">
           <small>{{appliedMapping?.manual ? '已手动指定列' : '列识别有误？'}}</small>
           <button @click="setMappingStep(true)">手动选择列</button>
         </div>
@@ -329,11 +350,11 @@ async function save() {
     <button v-else class="primary" :disabled="!canSave" @click="save">{{saving ? '正在保存…' : '确认导入 '+review.valid+' 题'}}</button>
   </footer>
   <AppDialog v-if="confirmChange" heading="确认继续？" @close="resolveConfirmation(false)">
-    <p>本次手动修改的题目将丢失。</p>
+    <p>继续将丢失尚未保存的内容。</p>
     <div><button @click="resolveConfirmation(false)">取消</button><button class="problem" @click="resolveConfirmation(true)">继续</button></div>
   </AppDialog>
-  <dialog ref="dialog" class="edit-question" @cancel="busy && $event.preventDefault()" aria-labelledby="edit-title" @close="edit=undefined">
-    <form v-if="edit" :inert="busy" @submit.prevent="saveEdit">
+  <dialog ref="dialog" class="edit-question" @cancel.prevent="cancelEdit" aria-labelledby="edit-title" @close="edit=undefined">
+    <form v-if="edit" :inert="busy" @input="editorDirty=true" @submit.prevent="saveEdit">
       <h2 id="edit-title">修改题目</h2>
       <section class="dialog-scroll">
         <small>{{edit.source}}</small>
@@ -348,7 +369,7 @@ async function save() {
         <label>解析<textarea v-model="edit.explanation" rows="2"/></label>
       </section>
       <p v-if="editError" class="problem" role="alert">{{editError}}</p>
-      <div><button type="button" @click="dialog?.close()">取消</button><button type="submit" class="key">保存修改</button></div>
+      <div><button type="button" @click="cancelEdit">取消</button><button type="submit" class="key">保存修改</button></div>
     </form>
   </dialog>
 </template>

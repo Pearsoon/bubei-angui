@@ -33,11 +33,12 @@ async function confirmRemoval(bank:Summary) {
 async function switchBank(bankId:number) {
   if (bankBusy.value) return
   if (activeBank.value?.id === bankId) return goBack(router)
+  const origin = router.currentRoute.value
   bankBusy.value = true
   try {
     await dayRefresh
     await selectBank(bankId)
-    if (route.name === 'banks') await goBack(router)
+    if (router.currentRoute.value === origin) await goBack(router)
   } catch { error.value = '无法切换题库，请重试' }
   finally { bankBusy.value = false; refreshDay() }
 }
