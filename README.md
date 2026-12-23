@@ -5,7 +5,7 @@ Windows x64 和 Android ARM64 离线刷题应用。无需账号，自带题库�
 ## 开始使用
 
 - **Windows**：运行安装包，或完整解压便携 ZIP 后打开 `bubei-angui.exe`。保留 `portable.flag`，系统需有 WebView2。
-- **Android**：安装 ARM64 测试 APK。签名不同不能覆盖安装，卸载会丢失本地记录。
+- **Android ARM64**：手机下载 `.apk` 后点开安装，无需解压。使用测试签名，签名不同不能覆盖安装，卸载会丢失本地记录。
 
 首次使用，在「题库」中选择「导入题库」。支持 Excel、CSV、Word、TXT 和粘贴文字。单文件最多 10 MB，每次最多 10,000 题，扫描件需先转文字。
 
@@ -40,4 +40,4 @@ Vue 3 + TypeScript 界面在 `src/`，Tauri 命令在 `src-tauri/src/`，Rust �
 | 核心测试 | `cargo test --manifest-path src-tauri/core/Cargo.toml --lib --locked` |
 | 原生调试与打包 | `npm run desktop`、`npm run win`、`npm run apk`，需对应平台工具链 |
 
-普通代码推送运行 [Check](.github/workflows/check.yml)，不生成安装包。出包用 Actions 的 [Build](.github/workflows/build.yml)，选择目标分支和平台；推送 `v*` 标签会构建双端。体积与权限看构建摘要，安装包在 Artifacts 保留 14 天。
+普通推送只运行 [Check](.github/workflows/check.yml)。在 Actions 的 [Build](.github/workflows/build.yml) 选择分支和平台，或推送 `v*` 标签构建双端。到 Artifacts 分别下载 `.exe`、便携 `.zip` 或 `.apk`，保留 14 天。

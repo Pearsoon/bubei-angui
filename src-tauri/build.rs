@@ -1,12 +1,4 @@
 fn main() {
-    println!("cargo:rerun-if-env-changed=BUBEI_LINK_MAP");
-    if let Ok(path) = std::env::var("BUBEI_LINK_MAP") {
-        match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
-            Ok("android") => println!("cargo:rustc-link-arg-cdylib=-Wl,-Map={path}"),
-            Ok("windows") => println!("cargo:rustc-link-arg-bin=bubei-angui=/MAP:{path}"),
-            _ => {}
-        }
-    }
     // Android API 23+ supports packed relocations; our minimum is API 26.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         println!("cargo:rustc-link-arg-cdylib=-Wl,--pack-dyn-relocs=android,--icf=safe");

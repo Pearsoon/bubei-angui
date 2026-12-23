@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 
 // Raw sizes on disk, including PE section alignment.
 export function sections(exe) {
@@ -60,37 +59,4 @@ export function manifest(bytes) {
   }
   assert(strings.includes('application'), 'APK Manifest 缺失')
   return { permissions: [...permissions].sort(), app }
-}
-
-// LTO folds functions. Credit only recognizable namespaces, never whole object files.
-export function nativeSizes(path, windows) {
-  const symbols = new Map()
-  let text = windows
-  for (const line of readFileSync(path, 'utf8').split('\n')) {
-    if (windows) {
-      const hit = line.match(/^\s+0001:([0-9a-f]+)\s+(\S+)\s+[0-9a-f]+\s+f\b/i)
-      if (hit) symbols.set(parseInt(hit[1], 16), [hit[2]])
-    } else {
-      const hit = line.match(/^\s*([\da-f]+)\s+[\da-f]+\s+([\da-f]+)\s+\d+\s+(.+)$/i)
-      if (!hit) continue
-      const name = hit[3].trim()
-      if (/^\.\S+$/.test(name)) text = name === '.text'
-      else if (text && hit[2] !== '0' && !name.includes(':(') && !name.startsWith('$'))
-        symbols.set(parseInt(hit[1], 16), [name, parseInt(hit[2], 16)])
-    }
-  }
-  const sorted = [...symbols.keys()].sort((a,b) => a-b)
-  const sizes = {}
-  for (let i = 0; i < sorted.length; i++) {
-    const address = sorted[i]
-    const [name, size] = symbols.get(address)
-    const span = (sorted[i+1] ?? address + (size || 0)) - address
-    const bytes = Math.min(size ?? span, span)
-    if (!bytes) continue
-    const encoded = name.match(/^_?ZN(\d+)(\w+)/) || name.match(/^_?R.*?C(?:s[0-9a-zA-Z]+_)?(\d+)_?(\w+)/)
-    const crate = encoded ? encoded[2].slice(0,Number(encoded[1])) : name.match(/^<?([a-zA-Z_]\w*)::/)?.[1]
-    const key = /^_?sqlite3/.test(name) ? 'SQLite' : crate || '未归属'
-    sizes[key] = (sizes[key] || 0) + bytes
-  }
-  return sizes
 }

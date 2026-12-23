@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, statSync, readFileSync, readdirSync } from 
 import { unzipSync } from 'fflate'
 import { gzipSync } from 'node:zlib'
 import { manifest, sections } from './native.mjs'
-import { report } from './size.mjs'
+import { checkSizes } from './size.mjs'
 
 const [mode, input] = process.argv.slice(2)
 const local = mode === 'local'
@@ -35,7 +35,7 @@ function frontend(desktop) {
   return { Web:parts.reduce((n,b)=>n+b.length,0), gzip:parts.reduce((n,b)=>n+gzipSync(b).length,0) }
 }
 
-const files = []
+const files = {}
 for (const target of local ? ['windows','android'] : [mode]) {
   const desktop = target === 'windows'
   const bytes = {}
@@ -44,7 +44,8 @@ for (const target of local ? ['windows','android'] : [mode]) {
     const path = dir + '/' + name
     const data = readFileSync(path)
     bytes[key] = data.length
-    files.push(path)
+    if (key === 'ZIP') files.portable = path
+    if (key === 'Setup' || key === 'APK') files.installer = path
     return data
   }
 
@@ -100,9 +101,9 @@ for (const target of local ? ['windows','android'] : [mode]) {
     }
   }
   if (!local) Object.assign(bytes,frontend(desktop))
-  await report(target,dir,bytes,privacy,local)
+  checkSizes(bytes,privacy)
 }
 
 if (!local && process.env.GITHUB_OUTPUT) {
-  appendFileSync(process.env.GITHUB_OUTPUT, 'files<<END\n' + files.join('\n') + '\nEND\n')
+  for (const [key,path] of Object.entries(files)) appendFileSync(process.env.GITHUB_OUTPUT, key+'='+path+'\n')
 }
