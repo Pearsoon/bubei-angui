@@ -55,7 +55,7 @@
 | `cargo test --manifest-path src-tauri/core/Cargo.toml --lib --locked` | 仅测试离线核心，不需要 Tauri、Node 或 WebView |
 | `cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib --release --locked` | 同时测试核心与 Tauri 接口 |
 | `cargo test --manifest-path src-tauri/core/Cargo.toml --lib --release --locked -- --ignored --nocapture` | 运行离线核心基准测试 |
-| `npm run win` | Windows MSVC 环境一次生成 NSIS 安装包和便携 ZIP，输出到 release |
+| `npm run win` | Windows MSVC 环境生成 NSIS 安装包和便携 ZIP，输出到 release。PATH 有 7z.exe 时用高压缩率 Deflate，否则用 PowerShell |
 | `npm run apk` | 自动初始化、同步小折图标、打包 ARM64 测试版并验证签名，输出到 release |
 
 Android 环境：JDK 21、Android SDK 36、Build Tools 36.0.0、NDK r28c，设置 ANDROID_HOME、NDK_HOME，再运行 `rustup target add aarch64-linux-android`。生成的安卓工程不入库，需长期保留的配置在 scripts/android.mjs 中维护。

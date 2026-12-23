@@ -11,10 +11,6 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         println!("cargo:rustc-link-arg-cdylib=-Wl,--pack-dyn-relocs=android,--icf=safe");
     }
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
-        && std::env::var("PROFILE").as_deref() == Ok("release") {
-        println!("cargo:rustc-link-arg-bin=bubei-angui=/OPT:REF,ICF=5");
-    }
     // Older GNU windres cannot read a UTF-8 path in a resource file.
     println!("cargo:rerun-if-env-changed=BUBEI_WIN_ICON");
     let mut attrs = tauri_build::Attributes::new();
