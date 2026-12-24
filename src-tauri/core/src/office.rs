@@ -69,9 +69,9 @@ fn hint(cell: &str) -> &str {
 
 impl Table {
     fn mapping(&self, at: Option<i32>) -> Mapping<'_> {
-        let header = recognition::profile_at(&self.rows, at);
-        let samples = header.samples.into_iter().enumerate()
-            .map(|(i,indices)| indices.into_iter().map(|r| hint(&self.rows[r][i])).collect())
+        let (header, samples) = recognition::profile_at(&self.rows, at);
+        let samples = samples.into_iter()
+            .map(|pair| pair.into_iter().filter(|s| !s.is_empty()).map(hint).collect())
             .collect();
         let headings = self.rows.get(header.row as usize).into_iter().flatten().map(|s| hint(s)).collect();
         Mapping { headings, row: header.row, score: header.score, columns: header.columns, samples }
@@ -580,7 +580,11 @@ mod tests {
     #[test]
     fn initial_preview_respects_sparse_and_ambiguous_mappings() {
         let source = Source::pasted("题目\t空列\t选项\t答案\n甲\t\tA.甲 B.乙\tB".into()).unwrap();
-        let (_,entries) = source.initial().unwrap();
+        let (view, entries) = source.initial().unwrap();
+        let samples = &view.tables[0].header.samples;
+        assert_eq!(samples[0], ["甲"]);
+        assert!(samples[1].is_empty());
+        assert_eq!(samples[3], ["B"]);
         assert_eq!(entries.unwrap()[0].key, Some(1));
         let source = Source::pasted("题目\t答案\t正确答案\n甲\t对\t错".into()).unwrap();
         assert!(source.initial().unwrap().1.is_none());

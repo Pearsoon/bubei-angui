@@ -101,19 +101,17 @@ pub struct Header {
     pub row: i32,
     pub score: u8,
     pub columns: Vec<&'static str>,
-    // Row indices only: never send duplicate copies of long cell strings.
-    pub(crate) samples: Vec<Vec<usize>>,
 }
 
 // A title such as “题目” alone must not outrank a populated answer table.
 // Stop at the first complete header; repeated headers must not drop earlier rows.
 pub fn detect_header(rows: &[Vec<String>]) -> Header {
-    let mut best = Header { row: -1, score: 0, columns: Vec::new(), samples: Vec::new() };
+    let mut best = Header { row: -1, score: 0, columns: Vec::new() };
     for (i, row) in rows.iter().take(50).enumerate() {
         let columns: Vec<_> = row.iter().map(|s| column(s)).collect();
         let score = header_score(|name| columns.contains(&name));
         if score > best.score {
-            best = Header { row: i as i32, score, columns, samples: Vec::new() };
+            best = Header { row: i as i32, score, columns };
             if score == 10 {
                 break;
             }
@@ -135,30 +133,36 @@ fn data_rows(rows: &[Vec<String>], header: i32) -> impl Iterator<Item = (usize, 
 }
 
 // Rank sheets by populated fields, not by unused headings in a template.
-pub(crate) fn profile_at(rows: &[Vec<String>], at: Option<i32>) -> Header {
+pub(crate) fn profile_at(rows: &[Vec<String>], at: Option<i32>) -> (Header, Vec<[&str; 2]>) {
     let mut header = match at {
         None => detect_header(rows),
         Some(row) => Header {
-            row, score: 0, samples: Vec::new(),
+            row, score: 0,
             columns: rows.get(row as usize).map(|r| r.iter().map(|s| column(s)).collect()).unwrap_or_default(),
         },
     };
-    let mut samples: Vec<Vec<usize>> = Vec::new();
-    for (r, row) in data_rows(rows, header.row) {
+    // Empty cells never count as samples. Borrow at most two distinct values
+    // per column and skip the completed prefix, but keep looking for wider rows.
+    let mut samples = Vec::new();
+    let mut complete = 0;
+    for (_, row) in data_rows(rows, header.row) {
+        if row.len() <= complete { continue; }
         if samples.len() < row.len() {
-            samples.resize_with(row.len(), Vec::new);
+            samples.resize(row.len(), ["", ""]);
         }
-        for (i, cell) in row.iter().enumerate() {
-            let pair = &mut samples[i];
-            if pair.len() < 2 && !cell.is_empty() && (pair.is_empty() || rows[pair[0]][i] != *cell) {
-                pair.push(r);
+        for ([first, second], cell) in samples[complete..].iter_mut().zip(&row[complete..]) {
+            if !second.is_empty() || cell.is_empty() { continue; }
+            if first.is_empty() {
+                *first = cell;
+            } else if *first != cell {
+                *second = cell;
             }
         }
+        while complete < samples.len() && !samples[complete][1].is_empty() { complete += 1; }
     }
     header.score = header_score(|name| header.columns.iter().zip(&samples)
-        .any(|(&field, data)| field == name && !data.is_empty()));
-    header.samples = samples;
-    header
+        .any(|(&field, pair)| field == name && !pair[0].is_empty()));
+    (header, samples)
 }
 
 #[cfg(test)]
@@ -243,19 +247,28 @@ mod tests {
     fn rank_real_data_and_keep_late_columns() {
         let mut rows = vec![["题干", "A", "B", "答案"].map(String::from).to_vec()];
         rows.push(rows[0].clone());
-        assert_eq!(profile_at(&rows, None).score, 0);
+        assert_eq!(profile_at(&rows, None).0.score, 0);
         rows.pop();
         rows.push(vec!["说明".into()]);
-        assert_eq!(profile_at(&rows, None).score, 5);
+        assert_eq!(profile_at(&rows, None).0.score, 5);
         rows.push(["甲", "1", "2", "A", "", "说明"].map(String::from).to_vec());
         rows.push(["乙", "1", "3", "A"].map(String::from).to_vec());
-        let result = profile_at(&rows, None);
-        assert_eq!(result.score, 10);
-        let samples = result.samples;
-        assert_eq!(samples[1], [2]);
-        assert_eq!(samples[2], [2, 3]);
-        assert!(samples[4].is_empty());
-        assert_eq!(samples[5], [2]);
+        let (header, samples) = profile_at(&rows, None);
+        assert_eq!(header.score, 10);
+        assert_eq!(samples[1], ["1", ""]);
+        assert_eq!(samples[2], ["2", "3"]);
+        assert_eq!(samples[4], ["", ""]);
+        assert_eq!(samples[5], ["说明", ""]);
+    }
+
+    #[test]
+    fn completed_columns_do_not_hide_late_values() {
+        let rows = [
+            vec!["甲", "A"], vec!["乙", "B"], vec!["丙", "C"],
+            vec!["短行"], vec!["丁", "D", "", "末列"],
+        ].map(|row| row.into_iter().map(String::from).collect());
+        let (_, samples) = profile_at(&rows, Some(-1));
+        assert_eq!(samples, [["甲", "乙"], ["A", "B"], ["", ""], ["末列", ""]]);
     }
 
     #[test]
@@ -277,7 +290,7 @@ mod tests {
     #[test]
     fn manual_start_keeps_a_repeated_question() {
         let rows = vec![vec!["甲".into(), "对".into()]; 2];
-        assert_eq!(profile_at(&rows, Some(0)).samples[0], [1]);
+        assert_eq!(profile_at(&rows, Some(0)).1[0], ["甲", ""]);
         let entries = recognize_table("测试", &rows, 0, &["题干".into(), "答案".into()]).unwrap();
         assert_eq!(entries[0].key, Some(0));
     }

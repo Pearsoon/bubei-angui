@@ -63,11 +63,11 @@ pub fn set_favorite(db: &Connection, bank: i64, mode: &str, id: i64, favorite: b
 // One byte per position: questionKinds index << 2 | (0 pending, 1 right, 2 wrong).
 pub fn answer_sheet(db: &Connection, bank: i64, mode: &str) -> Result<Vec<u8>> {
     let tx = db.unchecked_transaction()?;
-    // Read the immutable kind bytes in id order. Only visited questions have a
-    // rounds row, so overlay their scores instead of sorting a full outer list.
+    // Contiguous IDs: scan the rowid range directly. The bank_question index
+    // would still require a table lookup per kind. Overlay only visited scores.
     let mut kinds = tx.prepare_cached(
         "SELECT CASE q.kind WHEN '单选题' THEN 0 WHEN '多选题' THEN 4 WHEN '判断题' THEN 8 END
-         FROM round_progress s JOIN questions q ON q.id BETWEEN s.first_id AND s.first_id+(s.total-1)
+         FROM round_progress s JOIN questions q NOT INDEXED ON q.id BETWEEN s.first_id AND s.first_id+(s.total-1)
          WHERE s.bank=?1 AND s.mode=?2 AND s.first_id IS NOT NULL AND q.bank=s.bank
          ORDER BY q.id",
     )?;
