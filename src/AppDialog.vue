@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { X } from '@lucide/vue'
 
-const props = defineProps<{ heading: string, dismissOnBackdrop?: boolean, confirm?: string, busy?: boolean }>()
+const props = defineProps<{ heading: string, dropdown?: boolean, dismissOnBackdrop?: boolean, confirm?: string, busy?: boolean }>()
 defineEmits<{ close: [], confirm: [] }>()
 const titleId = useId()
 const dialog = ref<HTMLDialogElement>()
@@ -23,9 +23,10 @@ onBeforeUnmount(() => dialog.value?.close())
 </script>
 
 <template>
-  <dialog ref="dialog" class="panel" :aria-labelledby="titleId" @close="$emit('close')" @cancel="busy && $event.preventDefault()"
+  <dialog ref="dialog" class="panel" :aria-labelledby="dropdown ? undefined : titleId" :aria-label="dropdown ? heading : undefined"
+    @close="$emit('close')" @cancel="busy && $event.preventDefault()"
     @pointerdown="startedOutside = outside($event)" @pointercancel="startedOutside = false" @click.self="dismiss">
-    <header>
+    <header v-if="!dropdown">
       <h2 :id="titleId">{{ heading }}</h2>
       <slot name="actions">
         <button v-if="!dismissOnBackdrop" :disabled="busy" :aria-label="'关闭' + heading" @click="dialog?.close()"><X/></button>

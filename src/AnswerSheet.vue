@@ -5,7 +5,7 @@ import type { Kind } from './question'
 import { scale } from './appState'
 import { accuracy, positionIndex, type Group, type Card } from './study'
 
-const props = defineProps<{ card: Card, sections: Group[], selectedKind: Kind | '' }>()
+const props = defineProps<{ card: Card, reading: boolean, sections: Group[], selectedKind: Kind | '' }>()
 defineEmits<{ close: [group: Group | undefined, position?: number] }>()
 const kind = ref(props.selectedKind)
 const statusFilter = ref('全部')
@@ -106,12 +106,12 @@ onUnmounted(() => window.removeEventListener('resize', resize))
       </section>
       <small v-else>{{ sections[0]?.name }}</small>
     </template>
-    <p class="summary">
+    <p v-if="!reading" class="summary">
       <span>已答 <b>{{ stats.answered }}</b> / {{ stats.total }}</span>
       <span>正确率 <b>{{ accuracy(stats.correct, stats.answered) }}</b></span>
     </p>
-    <progress :value="stats.answered" :max="stats.total || 1" aria-label="已答题数"/>
-    <section class="filters" aria-label="筛选题目">
+    <progress v-if="!reading" :value="stats.answered" :max="stats.total || 1" aria-label="已答题数"/>
+    <section v-if="!reading" class="filters" aria-label="筛选题目">
       <button v-for="item in filters" :key="item.name" :aria-pressed="statusFilter === item.name"
         :data-status="item.name" @click="statusFilter = statusFilter === item.name ? '全部' : item.name">
         {{ item.name }} <b>{{ item.count }}</b>
@@ -127,8 +127,8 @@ onUnmounted(() => window.removeEventListener('resize', resize))
           gridAutoRows: rowRem + 'rem',
           gridTemplateColumns: 'repeat(' + columns + ', minmax(0,1fr))'
         }">
-          <button v-for="number in group.buttons" :key="number" :data-status="status(number)" :class="{ long: number >= 10000 }"
-            :aria-label="'第' + number + '题，' + group.name + '，' + status(number)"
+          <button v-for="number in group.buttons" :key="number" :data-status="reading ? undefined : status(number)" :class="{ long: number >= 10000 }"
+            :aria-label="'第' + number + '题，' + group.name + (reading ? '' : '，' + status(number))"
             :aria-current="number === card.position ? 'step' : undefined"
             @click="$emit('close', selected, number)">{{ number }}</button>
         </section>
@@ -181,7 +181,7 @@ progress { flex:none }
 }
 .grid .long { font-size:.75rem }
 .grid button[aria-current] { box-shadow:inset 0 0 0 2px var(--blue); font-weight:700 }
-.grid button[aria-current][data-status="未答"] { color:white; background:var(--blue) }
+.grid button[aria-current]:is([data-status="未答"],:not([data-status])) { color:white; background:var(--blue) }
 .grid button:focus-visible { outline-offset:-2px }
 @media (max-width:380px) {
   .kinds button { width:2.75rem }

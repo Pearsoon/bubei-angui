@@ -17,6 +17,7 @@ use std::path::Path;
 pub struct Store {
     conn: Connection,
     sheet: Option<study::Sheet>,
+    reading: Option<(i64, String, i64)>,
 }
 pub type Preferences = (bool, u32, u32, bool); // auto next, delay tenths, zoom percent, shuffle choices
 
@@ -24,7 +25,7 @@ impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let mut db = Connection::open(path)?;
         study::migrate(&mut db)?;
-        Ok(Self { conn: db, sheet: None })
+        Ok(Self { conn: db, sheet: None, reading: None })
     }
 
     pub fn preferences(&self, value: Option<Preferences>) -> Result<Option<Preferences>> {
@@ -52,10 +53,21 @@ impl Store {
 
     pub fn remove(&mut self, bank: i64, title: &str) -> Result<()> {
         self.sheet = None;
-        banks::remove(&mut self.conn, bank, title)
+        banks::remove(&mut self.conn, bank, title)?;
+        self.reading = None;
+        Ok(())
     }
 
     pub fn set_favorite(&self, bank: i64, mode: &str, id: i64, favorite: bool) -> Result<()> {
+        if let Some((b, m, question)) = &self.reading {
+            if (*b, m.as_str(), *question) != (bank, mode, id) || self.conn.execute(
+                "UPDATE questions SET favorite=?3 WHERE bank=?1 AND id=?2",
+                params![bank, id, favorite],
+            )? != 1 {
+                return Err(Error::InvalidQuery);
+            }
+            return Ok(());
+        }
         study::set_favorite(&self.conn, bank, mode, id, favorite)
     }
 
@@ -66,8 +78,13 @@ impl Store {
     pub fn practice(&mut self, bank: i64, mode: &str, action: Action) -> Result<Option<Card>> {
         let reset = matches!(action, Action::Open | Action::Finish { .. });
         let answer = matches!(action, Action::Answer { .. });
+        let reading = matches!(action, Action::Read { .. });
+        if self.reading.is_some() && (answer || matches!(action, Action::Finish { .. })) {
+            return Err(Error::InvalidQuery);
+        }
         let card = study::act(&mut self.conn, bank, mode, action)?;
         // Only publish changes after the SQLite transaction commits.
+        self.reading = card.as_ref().filter(|_| reading).map(|c| (bank, mode.into(), c.id));
         if reset {
             self.sheet = None;
         } else if answer {

@@ -7,7 +7,7 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
     let migrations = [
         include_str!("init.sql"), include_str!("v2.sql"), include_str!("v3.sql"),
         include_str!("v4.sql"), include_str!("v5.sql"), include_str!("v6.sql"),
-        include_str!("v7.sql"),
+        include_str!("v7.sql"), include_str!("v8.sql"),
     ];
     let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, usize>(0))?;
     for sql in migrations.get(version..).ok_or(InvalidQuery)? {
@@ -36,6 +36,8 @@ pub struct Card {
     correct: Option<i64>,
     answered: i64,
     pending: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resume: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +46,7 @@ pub enum Action {
     Open,
     Answer { id: i64, choice: i64 },
     Jump { id: i64, position: i64 },
+    Read { id: i64, position: Option<i64> },
     Finish { id: i64 },
 }
 
@@ -157,10 +160,44 @@ fn current(db: &Connection, bank: i64, mode: &str, include_text: bool) -> Result
                 answered: r.get(11)?,
                 image: r.get(12)?,
                 pending: None,
+                resume: None,
             })
         },
     )?;
     card.pending = next_pending(db, bank, mode, &card)?;
+    Ok(card)
+}
+
+// Opening the tab previews the active question without replacing a saved bookmark.
+fn read(tx: &Transaction<'_>, bank: i64, mode: &str, id: i64, position: Option<i64>) -> Result<Card> {
+    let mut card = tx.prepare_cached(
+        "SELECT q.id,coalesce(?4,a.position),s.total,q.kind,q.stem,q.image,q.choices,
+                q.favorite,q.answer,q.explanation
+         FROM rounds a JOIN round_progress s USING(bank,mode)
+         LEFT JOIN rounds r ON r.bank=a.bank AND r.mode=a.mode AND r.position=?4
+         JOIN questions q ON q.bank=a.bank AND q.id=CASE WHEN ?4 IS NULL THEN a.question
+             ELSE coalesce(s.first_id+(?4-1),r.question) END
+         WHERE a.bank=?1 AND a.mode=?2 AND a.active=1 AND a.question=?3
+           AND (?4 IS NULL OR ?4 BETWEEN 1 AND s.total)",
+    )?.query_row(params![bank, mode, id, position], |r| Ok(Card {
+        id: r.get(0)?, position: r.get(1)?, total: r.get(2)?, kind: r.get(3)?,
+        stem: r.get(4)?, image: r.get(5)?, choices: r.get(6)?, favorite: r.get(7)?,
+        answer: r.get(8)?, explanation: r.get(9)?, choice: None, correct: None,
+        answered: 0, pending: None, resume: None,
+    }))?;
+    if position.is_some() {
+        tx.prepare_cached(
+            "INSERT INTO reading(bank,mode,question) VALUES(?1,?2,?3)
+             ON CONFLICT(bank,mode) DO UPDATE SET question=excluded.question",
+        )?.execute(params![bank, mode, card.id])?;
+    } else {
+        card.resume = tx.prepare_cached(
+            "SELECT (SELECT CASE WHEN s.first_id IS NOT NULL THEN b.question-s.first_id+1
+                    ELSE (SELECT position FROM rounds WHERE bank=?1 AND mode=?2 AND question=b.question) END
+             FROM reading b JOIN round_progress s USING(bank,mode)
+             WHERE b.bank=?1 AND b.mode=?2 AND b.question<>?3)",
+        )?.query_row(params![bank, mode, id], |r| r.get(0))?;
+    }
     Ok(card)
 }
 
@@ -308,6 +345,11 @@ pub fn act(db: &mut Connection, bank: i64, mode: &str, action: Action) -> Result
         }
         Action::Answer { id, choice } => record_answer(&tx, bank, mode, id, choice)?,
         Action::Jump { id, position } => jump(&tx, bank, mode, id, position)?,
+        Action::Read { id, position } => {
+            let card = read(&tx, bank, mode, id, position)?;
+            tx.commit()?;
+            return Ok(Some(card));
+        }
         Action::Finish { id } => {
             let complete: bool = tx.query_row(
                 "SELECT EXISTS(

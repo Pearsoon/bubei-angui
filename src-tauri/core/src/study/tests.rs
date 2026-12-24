@@ -13,6 +13,62 @@ fn sample() -> Question {
 }
 
 #[test]
+fn reading_is_independent_of_answers_and_resumes_by_question() -> Result<()> {
+    let mut store = crate::Store::open(":memory:")?;
+    let last = Question { explanation: "解析".into(), ..sample() };
+    import(&mut store.conn, "背题", &[sample(), sample(), last])?;
+    let mode = "ordered";
+    let id = store.practice(1, mode, Open)?.unwrap().id;
+    store.practice(1, mode, Answer { id, choice: 0 })?;
+    assert_eq!(store.answer_sheet(1, mode)?, [2, 0, 0]);
+    let preview = store.practice(1, mode, Read { id, position: None })?.unwrap();
+    assert_eq!((preview.choice, preview.answer, preview.resume), (None, Some(1), None));
+    let last = store.practice(1, mode, Read { id, position: Some(3) })?.unwrap();
+    assert_eq!((last.id, last.explanation.as_deref()), (3, Some("解析")));
+    assert!(store.practice(1, mode, Read { id, position: Some(4) }).is_err());
+    assert!(store.practice(1, mode, Answer { id, choice: 1 }).is_err());
+    assert!(store.set_favorite(1, mode, id, true).is_err());
+    store.set_favorite(1, mode, last.id, true)?;
+    assert_eq!(store.answer_sheet(1, mode)?, [2, 0, 0]);
+    let stats = &store.overview()?[0];
+    assert_eq!((stats.done, stats.wrong, stats.today, stats.favorites), (1, 1, 1, 1));
+    let first = store.practice(1, mode, Open)?.unwrap();
+    assert_eq!((first.id, first.choice), (id, Some(0)));
+    let preview = store.practice(1, mode, Read { id, position: None })?.unwrap();
+    assert_eq!(preview.resume, Some(3));
+    let back = store.practice(1, mode, Jump { id, position: 3 })?.unwrap();
+    assert_eq!((back.choice, back.answer, back.explanation), (None, None, None));
+    for mode in ["wrong", "random", "favorites"] {
+        let first = store.practice(1, mode, Open)?.unwrap();
+        let read = store.practice(1, mode, Read { id: first.id, position: Some(1) })?.unwrap();
+        assert_eq!((read.id, read.answer), (first.id, Some(1)));
+    }
+    store.remove(1, "背题")?;
+    assert_eq!(store.conn.query_row("SELECT count(*) FROM reading", [], |r| r.get::<_, i64>(0))?, 0);
+    Ok(())
+}
+
+#[test]
+fn reading_bookmarks_follow_review_membership() -> Result<()> {
+    let mut store = crate::Store::open(":memory:")?;
+    import(&mut store.conn, "复习", &[sample(), sample(), sample()])?;
+    for (mode, flag) in [("wrong", "wrong"), ("favorites", "favorite")] {
+        store.conn.execute(&format!("UPDATE questions SET {flag}=1"), [])?;
+        store.practice(1, mode, Open)?;
+        store.practice(1, mode, Read { id: 1, position: Some(3) })?;
+        store.conn.execute(&format!("UPDATE questions SET {flag}=0 WHERE id=2"), [])?;
+        store.practice(1, mode, Open)?;
+        let preview = store.practice(1, mode, Read { id: 1, position: None })?.unwrap();
+        assert_eq!(preview.resume, Some(2));
+        store.conn.execute(&format!("UPDATE questions SET {flag}=0 WHERE id=3"), [])?;
+        store.practice(1, mode, Open)?;
+        let preview = store.practice(1, mode, Read { id: 1, position: None })?.unwrap();
+        assert_eq!(preview.resume, None);
+    }
+    Ok(())
+}
+
+#[test]
 fn refuse_unknown_schema_without_changing_it() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     for version in [-1, 999] {

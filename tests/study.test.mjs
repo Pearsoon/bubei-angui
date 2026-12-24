@@ -40,6 +40,15 @@ test('按题型跳过其他题型，回到漏题，独立完成并统计', () =>
   assert.equal(kindProgress(judgment, 3).pending, 3)
 })
 
+test('背题按同题型顺序浏览，包含已答题，末题不回绕', () => {
+  const [, group] = groupQuestions(Uint8Array.of(0, 4, 8, 5, 0, 6))
+  assert.equal(kindProgress(group, 2, true).pending, 4)
+  assert.equal(kindProgress(group, 4, true).pending, 6)
+  assert.equal(kindProgress(group, 6, true).pending, null)
+  assert.equal(kindProgress(group, 6, true).previous, 4)
+  assert.equal(kindProgress(group, 6).pending, 2)
+})
+
 test('稀疏题号和筛选后缺失的当前位置，非法状态拒绝显示', () => {
   const items = [2, 5, 19, 23, 10000]
   for (const n of [1, 2, 5, 17, 19, 23, 10000, 10001])

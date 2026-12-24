@@ -148,7 +148,6 @@ onUnmounted(() => {
         <RouterLink class="primary" to="/import"><FileUp/>导入题库</RouterLink>
       </div>
       <template v-else>
-        <p class="subtle">选择题库后，练习和学习记录会一起切换。</p>
         <article v-for="bank in banks" :key="bank.id" class="bank-item" :class="{current:bank.id===activeBank.id}">
           <button class="pick" :disabled="bankBusy" @click="switchBank(bank.id)">
             <strong>{{bank.title}}</strong>

@@ -34,11 +34,11 @@ export function positionIndex(items: number[], current: number) {
 }
 
 // Navigation uses original round positions; only the progress counter is relative.
-export function kindProgress(group: Group, current: number) {
+export function kindProgress(group: Group, current: number, reading = false) {
   const { items, answered, correct, name, states } = group
   const index = positionIndex(items, current)
   const unanswered = questionKinds.indexOf(name) << 2
-  const pending = answered === items.length ? null :
+  const pending = reading ? items[index + 1] ?? null : answered === items.length ? null :
     states.indexOf(unanswered, current - 1) + 1 || states.indexOf(unanswered) + 1
   return { total:items.length, position:index + 1, answered, correct, previous:items[index - 1] ?? 0, pending }
 }
@@ -48,10 +48,14 @@ export function accuracy(correct: number, answered: number) {
 }
 
 export const modes = {
-  ordered: '顺序练习', random: '随机练习', wrong: '错题重练', favorites: '我的收藏',
+  ordered: ['顺序答题', '顺序背题'],
+  random: ['随机答题', '随机背题'],
+  wrong: ['错题重练', '错题背诵'],
+  favorites: ['收藏答题', '收藏背题'],
 }
 export type Mode = keyof typeof modes
 export interface Card {
+  resume?: number
   id: number
   correct: number | null
   answered: number
@@ -68,4 +72,5 @@ export interface Card {
   explanation: string | null
 }
 export type Action = { type: 'open' } | { type: 'answer', id: number, choice: number }
+  | { type: 'read', id: number, position?: number }
   | { type: 'jump', id: number, position: number } | { type: 'finish', id: number }
