@@ -106,11 +106,10 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             #[cfg(windows)]
-            let dir = std::env::current_exe()?
-                .parent()
-                .filter(|base| base.join("portable.flag").is_file())
-                .map(|base| base.join("data"))
-                .unwrap_or(dir);
+            let dir = {
+                let data = std::env::current_exe()?.with_file_name("data");
+                if data.try_exists()? { data } else { dir }
+            };
             std::fs::create_dir_all(&dir)?;
             let db = Store::open(dir.join("study.sqlite3"))?;
             app.manage(Database(Arc::new(Mutex::new(db))));

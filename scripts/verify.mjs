@@ -51,9 +51,9 @@ for (const target of local ? ['windows','android'] : [mode]) {
 
   if (desktop) {
     const zip = unzipSync(artifact('bubei-angui-windows-x64.zip', 'ZIP'))
-    const allowed = ['bubei-angui.exe', 'portable.flag', 'WebView2Loader.dll']
+    const allowed = ['bubei-angui.exe', 'data/', 'WebView2Loader.dll']
     assert(Object.keys(zip).every(name => allowed.includes(name)), '便携包包含额外文件')
-    assert(zip['portable.flag'], '缺少便携标志')
+    assert.equal(zip['data/']?.length, 0, '便携包必须包含空 data 目录')
     const exe = Buffer.from(zip['bubei-angui.exe'])
     Object.assign(bytes, { EXE:exe.length }, readPeSectionSizes(exe))
     assert(exe.includes('window_scale') && !exe.includes('PickerPlugin'), '桌面命令或插件异常')

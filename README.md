@@ -4,7 +4,7 @@ Windows x64 和 Android ARM64 离线刷题应用。无需账号，自带题库�
 
 ## 开始使用
 
-- **Windows**：运行安装包，或完整解压便携 ZIP 后打开 `bubei-angui.exe`。保留 `portable.flag`，系统需有 WebView2。
+- **Windows**：运行安装包，或完整解压便携 ZIP（含空的 `data/` 目录）后打开 `bubei-angui.exe`。系统需有 WebView2。
 - **Android ARM64**：手机下载 `.apk` 后点开安装。正式签名不能覆盖旧测试签名，卸载会丢失本地记录。
 
 首次使用，在「题库」中选择「导入题库」。支持 Excel、CSV、Word、TXT 和粘贴文字。单文件最多 10 MB，每次最多 10,000 题，扫描件需先转文字。
@@ -23,7 +23,7 @@ A. 2  B. 3  C. 4
 
 删除题库会同时删除其学习记录。Windows 升级前先关闭应用，备份 `study.sqlite3`；不要用旧版打开升级后的数据库。
 
-- 便携版：程序旁的 `data/`。
+- 便携版：程序通过同目录的 `data/` 识别便携模式。升级时保留该目录，只替换程序文件。
 - 安装版：`%LOCALAPPDATA%\app.bubei.angui\`。
 - Android：应用关闭系统备份，换机前保留原题库，学习记录不跨端同步。
 
