@@ -52,10 +52,6 @@ export async function saveSettings() {
   }
   savingSettings = false
 }
-export function toggleAutoNext() {
-  autoNext.value = !autoNext.value
-  saveSettings()
-}
 export async function resize(percent = savedScale) {
   try {
     const initial = scale.value === null

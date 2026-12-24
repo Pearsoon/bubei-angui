@@ -53,7 +53,8 @@ test('快速调整设置只排队最后一次保存', async t => {
   await settings.initSettings()
   assert.equal(settings.shuffleChoices.value,true)
   const saving=settings.saveSettings()
-  settings.toggleAutoNext()
+  settings.autoNext.value=true
+  void settings.saveSettings()
   settings.shuffleChoices.value=false
   settings.autoNextDelay.value=0
   await settings.saveSettings()

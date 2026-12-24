@@ -18,7 +18,7 @@ pub struct Draft {
     pub kind: String,
     pub stem: String,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
-    pub image: Option<String>,
+    pub image: Option<std::sync::Arc<str>>,
     pub choices: Vec<String>,
     pub answer: String,
     pub explanation: String,
@@ -44,8 +44,11 @@ fn width(c: char) -> char {
     }
 }
 
-fn norm(s: &str) -> String {
-    s.chars().filter(|c| !c.is_whitespace()).map(width).map(|c| c.to_ascii_uppercase()).collect()
+fn norm(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.chars().any(|c| c.is_whitespace() || c.is_ascii_lowercase() || width(c) != c) {
+        return s.into();
+    }
+    s.chars().filter(|c| !c.is_whitespace()).map(width).map(|c| c.to_ascii_uppercase()).collect::<String>().into()
 }
 
 const LETTERS: [&str; 8] = ["A", "B", "C", "D", "E", "F", "G", "H"];
@@ -196,6 +199,10 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].key, rows[1].key), (Some(1), Some(0)));
         assert_eq!(rows[1].draft.source, "第 5 行");
+        let text = format!("{}1.甲\r\n2.乙\r答案表：\r1.对\n2.错\n", "\n".repeat(100_000));
+        let entries = recognize_text(&text).unwrap();
+        assert_eq!(entries[0].draft.source, "第 100001 行");
+        assert_eq!((entries[0].key, entries[1].key), (Some(0), Some(1)));
     }
 
     #[test]
@@ -249,6 +256,22 @@ mod tests {
         assert_eq!(samples[2], [2, 3]);
         assert!(samples[4].is_empty());
         assert_eq!(samples[5], [2]);
+    }
+
+    #[test]
+    fn sparse_mapping_validates_active_fields() {
+        let mut row = vec![String::new(); 256];
+        row[250] = "测试".into();
+        row[255] = "对".into();
+        let rows = [row];
+        let mut fields = vec![String::new(); 256];
+        fields[250] = "题干".into();
+        fields[255] = "答案".into();
+        assert_eq!(recognize_table("表", &rows, -1, &fields).unwrap()[0].key, Some(0));
+        for bad in ["答案", "未知列", "B"] {
+            fields[0] = bad.into();
+            assert!(recognize_table("表", &rows, -1, &fields).is_err());
+        }
     }
 
     #[test]

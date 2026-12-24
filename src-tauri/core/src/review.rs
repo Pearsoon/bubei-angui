@@ -75,9 +75,8 @@ impl Review {
         }
     }
 
-    pub fn edit(&mut self, index: usize, mut draft: Draft) -> Result<(), String> {
+    pub fn edit(&mut self, index: usize, draft: Draft) -> Result<(), String> {
         let old = self.entries.get_mut(index).ok_or("该题目已失效")?;
-        draft.source.clone_from(&old.draft.source);
         let mut next = check_draft(draft);
         if next.key.is_none() { return Err(next.issue); }
         // Only valid edits reach here. Keep filtered pages in source order.
@@ -88,12 +87,14 @@ impl Review {
             self.issues.remove(pos);
         }
         self.counts[kind_index(&next)] += 1;
-        if old.warning.is_empty() != next.warning.is_empty() {
+        let was_warned = old.key.is_some() && !old.warning.is_empty();
+        if was_warned != !next.warning.is_empty() {
             match self.warnings.binary_search(&index) {
                 Ok(pos) => { self.warnings.remove(pos); }
                 Err(pos) => self.warnings.insert(pos, index),
             }
         }
+        next.draft.source = std::mem::take(&mut old.draft.source);
         next.draft.image = old.draft.image.take();
         *old = next;
         Ok(())
@@ -146,6 +147,8 @@ mod tests {
     #[test]
     fn edits_match_a_fresh_index() {
         let mut review = Review::new((0..6).map(|_| check_draft(draft(""))).collect());
+        // An unresolved picture can invalidate a question after duplicate detection.
+        review.entries[4].warning = "选项文字重复";
         for (i, duplicate) in [(4,true), (0,true), (2,true), (2,false), (1,false), (1,true)] {
             let mut edit = draft("错");
             if duplicate {

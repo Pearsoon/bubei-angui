@@ -19,7 +19,8 @@ function xml(bytes:Uint8Array) {
 }
 const all=(node:Document|Element,name:string)=>Array.from(node.getElementsByTagNameNS('*',name))
 const attr=(el:Element | undefined,name:string)=>el?.getAttributeNS(el.namespaceURI,name) || ''
-const value=(node:Element,name:string)=>attr(all(node,name)[0],'val')
+const first=(node:Document|Element,name:string)=>node.getElementsByTagNameNS('*',name)[0]
+const value=(node:Element,name:string)=>attr(first(node,name),'val')
 
 function listPrefix(bytes?:Uint8Array) {
   const lists=new Map<string,{format:string,start:number,next:number}>()
@@ -64,13 +65,7 @@ function listPrefix(bytes?:Uint8Array) {
   }
 }
 
-function word(files:Map<string,Uint8Array>) {
-  const document=files.get('word/document.xml')
-  if (!document?.length) throw Error('缺少 Word 正文，请另存为 .docx')
-  const doc=xml(document)
-  const body=all(doc,'body')[0]
-  if(!body) throw Error('Word 正文为空')
-  const prefix=listPrefix(files.get('word/numbering.xml'))
+function pictureReader(files:Map<string,Uint8Array>, images:string[]) {
   const rels=files.get('word/_rels/document.xml.rels')
   const targets=new Map<string,string>()
   if (rels) for (const rel of all(xml(rels),'Relationship')) {
@@ -79,10 +74,10 @@ function word(files:Map<string,Uint8Array>) {
       targets.set(rel.getAttribute('Id') || '',path.startsWith('/') ? path.slice(1) : 'word/'+path)
     }
   }
-  const images:string[]=[]
+  const markers=new Map<Uint8Array,string>()
   let total=0
-  function picture(el:Element) {
-    const ref=all(el,'blip')[0] || all(el,'imagedata')[0]
+  return (el:Element)=>{
+    const ref=first(el,'blip') ?? first(el,'imagedata')
     const id=ref && Array.from(ref.attributes).find(a=>a.localName==='embed' || a.localName==='id')?.value
     const path=id && targets.get(id)
     const bytes=path?.startsWith('word/media/') && files.get(path)
@@ -92,16 +87,31 @@ function word(files:Map<string,Uint8Array>) {
     if (!type) return '【图片未读取】'
     total+=bytes.length
     if (total>10*1024*1024) throw Error('题图超过 10 MB，请拆分文件')
+    const cached=markers.get(bytes)
+    if (cached) return cached
     let binary=''
     for (let i=0;i<bytes.length;i+=8192) binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
     const index=images.push('data:image/'+type+';base64,'+btoa(binary))-1
-    return '\x1a'+index+'\x1a'
+    const marker='\x1a'+index+'\x1a'
+    markers.set(bytes,marker)
+    return marker
   }
+}
+
+function word(files:Map<string,Uint8Array>) {
+  const document=files.get('word/document.xml')
+  if (!document?.length) throw Error('缺少 Word 正文，请另存为 .docx')
+  const doc=xml(document)
+  const body=first(doc,'body')
+  if(!body) throw Error('Word 正文为空')
+  const prefix=listPrefix(files.get('word/numbering.xml'))
+  const images:string[]=[]
+  const picture=pictureReader(files,images)
   const paragraph=(p:Element)=>{
     let s=''
-    for (const run of all(p,'r')) {
+    for (const run of p.getElementsByTagNameNS('*','r')) {
       if (run.namespaceURI!==p.namespaceURI || run.closest('del, moveFrom') || run.closest('p')!==p) continue
-      for (const el of Array.from(run.children)) {
+      for (const el of run.children) {
         if (el.localName==='t') s+=el.textContent
         if (el.localName==='tab') s+='\t'
         if (el.localName==='br' || el.localName==='cr') s+='\n'
@@ -112,7 +122,7 @@ function word(files:Map<string,Uint8Array>) {
   }
   const paragraphs:string[]=[], tables:string[][][]=[]
   let lines:string[]=[]
-  for (const el of Array.from(body.querySelectorAll('p, tbl'))) {
+  for (const el of body.querySelectorAll('p, tbl')) {
     if (el.namespaceURI!==body.namespaceURI || el.parentElement?.closest('tbl, p, del, moveFrom')) continue
     if (el.localName==='p') lines.push(paragraph(el))
     if (el.localName!=='tbl') continue

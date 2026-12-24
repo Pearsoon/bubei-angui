@@ -8,17 +8,18 @@ import AnswerSheet from './AnswerSheet.vue'
 import StudyStats from './StudyStats.vue'
 import { answerLetters, choiceOrder, includesChoice, labels } from './question'
 import { autoNext, autoNextDelay, error, shuffleChoices } from './appState'
-import { kindProgress, recordAnswer, modes, type Action, type Card, type Group, type Mode } from './study'
+import { groupQuestions, kindProgress, recordAnswer, modes, type Action, type Card, type Group, type Mode } from './study'
 
-const bank = Number(useRoute().params.bank)
-const mode = useRoute().params.mode as Mode
+const { params } = useRoute()
+const bank = Number(params.bank)
+const mode = params.mode as Mode
 const card = shallowRef<Card | null>(null)
 const finalStats = shallowRef<Pick<Card, 'total' | 'correct'>>()
 const busy = ref(false)
 const message = ref('')
 const choicesJson = computed(() => card.value?.choices)
 const choices = computed<string[]>(() => choicesJson.value ? JSON.parse(choicesJson.value) : [])
-const orders = new Map<number, number[]>()
+const orders = new Map<number, readonly number[]>()
 const order = computed(() => {
   const current = card.value
   if (!current || !shuffleChoices.value || current.kind === '判断题') return choiceOrder(choices.value.length, false)
@@ -31,7 +32,7 @@ const order = computed(() => {
 const isMultiChoice = computed(()=>card.value?.kind === '多选题')
 const draftSelections = reactive(new Map<number, number>())
 const selectionMask = computed(() => card.value ? draftSelections.get(card.value.id) ?? 0 : 0)
-const sheetStates = shallowRef<Uint8Array>()
+const sections = shallowRef<Group[]>()
 const kindFilter = shallowRef<Group | null>(null)
 const progress = computed(() => {
   const currentCard = card.value
@@ -85,14 +86,14 @@ async function openAnswerSheet() {
   try {
     const data = await invoke<ArrayBuffer | number[]>('answer_sheet', { bank, mode })
     const states = new Uint8Array(data)
-    if (states.length !== card.value.total || states.some(n => n > 10 || (n & 3) === 3)) throw new Error()
-    sheetStates.value = states
+    if (states.length !== card.value.total) throw new Error()
+    sections.value = groupQuestions(states)
   } catch { error.value = '答题卡读取失败，请重试' }
   finally { busy.value = false }
 }
 function closeAnswerSheet(group: Group | undefined, position?: number) {
-  if (!sheetStates.value || !card.value) return
-  sheetStates.value = undefined
+  if (!sections.value || !card.value) return
+  sections.value = undefined
   if (group && card.value.kind !== group.name) position ??= kindProgress(group, 1).pending ?? group.items[0]
   if (!position || position === card.value.position) kindFilter.value = group ?? null
   else send({type:'jump', id:card.value.id, position}, group ?? null)
@@ -114,24 +115,27 @@ function send(action: Action, nextFilter = kindFilter.value) {
   if (busy.value) return
   pendingAction = perform(action, nextFilter)
 }
+async function submitAnswer(action: Extract<Action, {type:'answer'}>, group: Group | null) {
+  const previous = card.value
+  if (!previous || previous.id !== action.id || previous.choice !== null) return
+  const result = await invoke<Omit<Card, 'stem' | 'choices' | 'image'>>('practice', { bank, mode, action })
+  const correct = result.answer === action.choice
+  if (group) recordAnswer(group, previous.position, correct)
+  card.value = { ...previous, ...result }
+  draftSelections.delete(action.id)
+  const pending = progress.value?.pending
+  if (correct && autoNext.value && !document.hidden && questionPanel.value && pending && pending > result.position) {
+    autoNextTimer = window.setTimeout(advance, autoNextDelay.value * 1000)
+  }
+}
 async function perform(action: Action, nextFilter: Group | null) {
   stopAutoNext()
   busy.value = true
   try {
     // SQLite only accepts a bookmark for the active question. Commit it before moving.
     if (favoriteWrite.value) await favoriteWrite.value
-    const previous = card.value
     if (action.type === 'answer') {
-      if (!previous || previous.id !== action.id) return
-      const result = await invoke<Omit<Card, 'stem' | 'choices'>>('practice', { bank, mode, action })
-      if (nextFilter) recordAnswer(nextFilter, previous.position, result.answer === action.choice)
-      card.value = { ...previous, ...result }
-      draftSelections.delete(action.id)
-      const pending = progress.value?.pending
-      if (autoNext.value && !document.hidden && questionPanel.value && card.value.answer === action.choice &&
-          pending && pending > card.value.position) {
-        autoNextTimer = window.setTimeout(advance, autoNextDelay.value * 1000)
-      }
+      await submitAnswer(action, nextFilter)
     } else {
       const next = await invoke<Card | null>('practice', { bank, mode, action })
       if (action.type === 'finish') finalStats.value = progress.value
@@ -201,7 +205,7 @@ onMounted(() => {
         {{progress.pending === null ? '完成练习' : card.choice !== null && (kindFilter ? progress.pending <= card.position : progress.pending !== card.position + 1) ? '继续未答' : '下一题'}}<ArrowRight/>
       </button>
     </footer>
-    <AnswerSheet v-if="sheetStates" :card="card" :states="sheetStates" :selected-kind="kindFilter?.name ?? ''" @close="closeAnswerSheet" />
+    <AnswerSheet v-if="sections" :card="card" :sections="sections" :selected-kind="kindFilter?.name ?? ''" @close="closeAnswerSheet" />
   </template>
   <main v-else class="empty">
     <img :src="finalStats ? '/correct.svg' : '/focus.svg'" alt="">

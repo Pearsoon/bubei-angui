@@ -1,5 +1,6 @@
 use calamine::{Data, DataRef, Reader, Xls, Xlsx};
 use std::io::{Cursor, Read};
+use std::sync::Arc;
 
 const LIMIT: usize = 10 * 1024 * 1024;
 const IMAGE_LIMIT: usize = 16 * 1024 * 1024; // Includes base64 overhead.
@@ -16,7 +17,7 @@ pub struct Source {
     text: String,
     tables: Vec<Table>,
     notice: &'static str,
-    images: Vec<String>,
+    images: Vec<Arc<str>>,
 }
 
 struct Table {
@@ -35,7 +36,7 @@ pub enum Opened {
 pub struct Word {
     paragraphs: Vec<String>,
     tables: Vec<Vec<Vec<String>>>,
-    images: Vec<String>,
+    images: Vec<Arc<str>>,
 }
 
 #[derive(Serialize)]
@@ -124,7 +125,7 @@ impl Source {
         }
         text.extend(lines);
         source.text = text.join("\n");
-        if word.images.iter().map(String::len).sum::<usize>() > IMAGE_LIMIT {
+        if word.images.iter().map(|s| s.len()).sum::<usize>() > IMAGE_LIMIT {
             return Err("题图过大，请拆分文件");
         }
         source.images = word.images;
@@ -183,9 +184,13 @@ impl Source {
         };
         if entries.is_empty() { return Err("没有读到题目文字，扫描件请先转成文字"); }
         // Resolve picture references only after splitting questions, never parse image bytes as text.
-        if self.images.is_empty() { return Ok(entries); }
+        if !self.images.is_empty() { self.attach_images(&mut entries)?; }
+        Ok(entries)
+    }
+
+    fn attach_images(&self, entries: &mut [Entry]) -> Result<()> {
         let mut remaining = IMAGE_LIMIT;
-        for entry in &mut entries {
+        for entry in entries {
             let d = &mut entry.draft;
             if let Some((before, tail)) = d.stem.split_once('\x1a') {
                 let (id, after) = tail.split_once('\x1a').ok_or(INVALID)?;
@@ -209,18 +214,16 @@ impl Source {
                 }
             }
         }
-        Ok(entries)
+        Ok(())
     }
 }
 
-fn decode(bytes: &[u8]) -> String {
-    if let Some((encoding, offset)) = encoding_rs::Encoding::for_bom(bytes) {
+fn decode(bytes: Vec<u8>) -> String {
+    if let Some((encoding, offset)) = encoding_rs::Encoding::for_bom(&bytes) {
         return encoding.decode_without_bom_handling(&bytes[offset..]).0.into_owned();
     }
-    match std::str::from_utf8(bytes) {
-        Ok(s) => s.into(),
-        Err(_) => encoding_rs::GB18030.decode_without_bom_handling(bytes).0.into_owned(),
-    }
+    String::from_utf8(bytes).unwrap_or_else(|err|
+        encoding_rs::GB18030.decode_without_bom_handling(err.as_bytes()).0.into_owned())
 }
 
 pub fn read(name: &str, reader: impl Read) -> Result<Opened> {
@@ -229,74 +232,70 @@ pub fn read(name: &str, reader: impl Read) -> Result<Opened> {
     if bytes.is_empty() { return Err("文件为空"); }
     if bytes.len() > LIMIT { return Err("文件超过 10 MB，请拆分后导入"); }
     let ext = name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
-    if ext == "txt" { return Source::pasted(decode(&bytes)).map(Opened::Ready); }
+    if ext == "txt" { return Source::pasted(decode(bytes)).map(Opened::Ready); }
     if ext == "csv" {
-        return Ok(Opened::Ready(Source::table("CSV", delimited::csv(&decode(&bytes))?)));
+        return Ok(Opened::Ready(Source::table("CSV", delimited::csv(&decode(bytes))?)));
     }
     if bytes.starts_with(b"PK") {
-        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).map_err(|_| INVALID)?;
-        const MAX: u64 = 80 * 1024 * 1024;
-        let mut remaining = MAX;
-        for i in 0..archive.len() {
-            let size = archive.by_index_raw(i).map_err(|_| INVALID)?.size();
-            remaining = remaining.checked_sub(size).ok_or("文档解压后过大，请拆分文件")?;
-        }
-        if archive.file_names_raw().any(|file| file == b"word/document.xml") {
-            let mut out = vec![0]; // DOCX packet; other replies start with JSON '['.
-            out.extend_from_slice(&(name.len() as u32).to_le_bytes());
-            out.extend_from_slice(name.as_bytes());
-            let mut media = 0;
-            for i in 0..archive.len() {
-                let file = archive.by_index_raw(i).map_err(|_| INVALID)?;
-                let path = file.name().map_err(|_| INVALID)?;
-                if path.starts_with("word/media/") && !file.is_dir() {
-                    media += file.size();
-                    if media > LIMIT as u64 { return Err("题图超过 10 MB，请拆分文件"); }
-                } else if !matches!(path.as_ref(), "word/document.xml" | "word/numbering.xml" | "word/_rels/document.xml.rels") {
-                    continue;
-                }
-                out.extend_from_slice(&(path.len() as u32).to_le_bytes());
-                out.extend_from_slice(path.as_bytes());
-                drop(file);
-                let file = archive.by_index(i).map_err(|_| INVALID)?;
-                let offset = out.len();
-                let size = file.size();
-                out.extend_from_slice(&(size as u32).to_le_bytes());
-                file.take(size+1).read_to_end(&mut out).map_err(|_| INVALID)?;
-                if out.len() - offset - 4 != size as usize { return Err(INVALID); }
-            }
-            return Ok(Opened::Word(out));
-        }
+        if let Some(packet) = word_packet(name, &bytes)? { return Ok(Opened::Word(packet)); }
     }
-    let source = match ext.as_str() {
-        "doc" | "docx" => parse(&bytes, true).map_err(|_| "无法读取该 Word 文件，请另存为 .docx 或复制正文粘贴识别")?,
-        "xls" | "xlsx" => parse(&bytes, false)?,
+    let mut source = Source::default();
+    match ext.as_str() {
+        "doc" | "docx" => {
+            let raw = legacy_text(&bytes).map_err(|_| "无法读取该 Word 文件，请另存为 .docx 或复制正文粘贴识别")?;
+            let mut field = None;
+            for c in raw.chars() {
+                match c {
+                    '\u{13}' => field = Some(source.text.len()),
+                    '\u{14}' => if let Some(start) = field.take() { source.text.truncate(start); },
+                    '\u{15}' => field = None,
+                    '\u{7}' | '\u{b}' | '\u{c}' => source.text.push('\n'),
+                    '\u{1}' | '\u{8}' => source.text.push_str("【图片未读取】"),
+                    _ => source.text.push(c),
+                }
+            }
+        }
+        "xls" | "xlsx" if bytes.starts_with(b"PK") => source.tables = xlsx(&bytes, &mut source.notice)?,
+        "xls" | "xlsx" => source.tables = xls(&bytes, &mut source.notice)?,
         _ => return Err("请选择 Excel、Word、CSV 或 TXT 文件"),
-    };
+    }
     Ok(Opened::Ready(source))
 }
 
-fn parse(bytes: &[u8], word: bool) -> Result<Source> {
-    let mut source = Source::default();
+// All ZIP inputs share the size budget, including XLSX and ignored DOCX files.
+fn word_packet(name: &str, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| INVALID)?;
+    let word = archive.index_for_name_raw(b"word/document.xml").is_some();
+    let mut remaining = 80 * 1024 * 1024u64;
+    let mut media = 0;
+    let mut out = Vec::new();
     if word {
-        let raw = legacy_text(bytes)?;
-        let mut field = None;
-        for c in raw.chars() {
-            match c {
-                '\u{13}' => field = Some(source.text.len()),
-                '\u{14}' => if let Some(start) = field.take() { source.text.truncate(start); },
-                '\u{15}' => field = None,
-                '\u{7}' | '\u{b}' | '\u{c}' => source.text.push('\n'),
-                '\u{1}' | '\u{8}' => source.text.push_str("【图片未读取】"),
-                _ => source.text.push(c),
-            }
-        }
-    } else if bytes.starts_with(b"PK") {
-        source.tables = xlsx(bytes, &mut source.notice)?;
-    } else {
-        source.tables = xls(bytes, &mut source.notice)?;
+        out.push(0); // DOCX packet; other replies start with JSON '['.
+        out.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
     }
-    Ok(source)
+    for i in 0..archive.len() {
+        let file = archive.by_index_raw(i).map_err(|_| INVALID)?;
+        remaining = remaining.checked_sub(file.size()).ok_or("文档解压后过大，请拆分文件")?;
+        if !word { continue; }
+        let path = file.name().map_err(|_| INVALID)?;
+        if path.starts_with("word/media/") && !file.is_dir() {
+            media += file.size();
+            if media > LIMIT as u64 { return Err("题图超过 10 MB，请拆分文件"); }
+        } else if !matches!(path.as_ref(), "word/document.xml" | "word/numbering.xml" | "word/_rels/document.xml.rels") {
+            continue;
+        }
+        out.extend_from_slice(&(path.len() as u32).to_le_bytes());
+        out.extend_from_slice(path.as_bytes());
+        drop(file);
+        let file = archive.by_index(i).map_err(|_| INVALID)?;
+        let offset = out.len();
+        let size = file.size();
+        out.extend_from_slice(&(size as u32).to_le_bytes());
+        file.take(size+1).read_to_end(&mut out).map_err(|_| INVALID)?;
+        if out.len() - offset - 4 != size as usize { return Err(INVALID); }
+    }
+    Ok(word.then_some(out))
 }
 
 // Count the bounding rectangle, including sparse rows, before growing output.
@@ -463,6 +462,10 @@ fn legacy_text(bytes: &[u8]) -> Result<String> {
     }
     let offset = read_u32(&word, 418)?;
     let size = read_u32(&word, 422)?;
+    decode_pieces(&word, &table, offset, size, total)
+}
+
+fn decode_pieces(word: &[u8], table: &[u8], offset: usize, size: usize, total: usize) -> Result<String> {
     let mut clx = table
         .get(offset..)
         .and_then(|s| s.get(..size))
@@ -527,16 +530,34 @@ mod tests {
     }
 
     #[test]
+    fn docx_packet_only_contains_recognition_inputs() {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for path in ["word/styles.xml", "word/document.xml", "word/media/p.png"] {
+            zip.start_file(path, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"x").unwrap();
+        }
+        let data = zip.finish().unwrap().into_inner();
+        let Opened::Word(packet) = read("q.docx", &data[..]).unwrap() else { panic!() };
+        let mut expected = vec![0];
+        for field in ["q.docx", "word/document.xml", "x", "word/media/p.png", "x"] {
+            expected.extend_from_slice(&(field.len() as u32).to_le_bytes());
+            expected.extend_from_slice(field.as_bytes());
+        }
+        assert_eq!(packet, expected);
+    }
+
+    #[test]
     fn word_images_follow_the_question_through_edits_and_practice() {
         use crate::{Action, Review, Store};
         let image = "data:image/png;base64,AA==";
         let source = Source::word(Word {
             paragraphs: vec!["1.【判断】示意图\n\x1a0\x1a\n答案：对\n2.缺图【图片未读取】\n答案：错\n3.坏图\x1a1\x1a\n答案：对\n4.两张图\x1a0\x1a\x1a0\x1a\n答案：对".into()],
-            tables: vec![], images: vec![image.into(), String::new()],
+            tables: vec![], images: vec![image.into(), "".into()],
         }).unwrap();
         let entries = source.initial().unwrap().1.unwrap();
         assert_eq!(entries.len(), 4);
         assert_eq!(entries[0].draft.stem, "示意图");
+        assert!(Arc::ptr_eq(entries[0].draft.image.as_ref().unwrap(), &source.images[0]));
         assert!(entries[1..].iter().all(|e| e.key.is_none()));
         let mut review = Review::new(entries);
         assert!(review.edit(0, recognition::Draft::default()).is_err());
@@ -622,10 +643,11 @@ mod tests {
 
     #[test]
     fn only_read_active_word_pieces_and_reject_invalid_files() {
-        assert_eq!(legacy_text(&doc(false, 516)).unwrap(), "A.答案");
+        let Opened::Ready(s) = read("a.doc", &doc(false, 516)[..]).unwrap() else { panic!() };
+        assert_eq!(s.text, "A.答案");
         assert!(legacy_text(&doc(true, 516)).is_err());
         assert!(legacy_text(&doc(false, 4096)).is_err());
-        assert!(parse(b"PK\x03\x04", false).is_err());
-        assert!(parse(b"truncated", false).is_err());
+        assert!(read("a.xlsx", &b"PK\x03\x04"[..]).is_err());
+        assert!(read("a.xls", &b"truncated"[..]).is_err());
     }
 }

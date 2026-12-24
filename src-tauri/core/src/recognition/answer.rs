@@ -6,8 +6,11 @@ const MULTI: &str = "多选题";
 const BOOL: &str = "判断题";
 
 pub(super) fn kind_of(value: &str) -> &str {
+    if matches!(value, "" | SINGLE | MULTI | BOOL) { return value; }
     let mut kind = norm(value);
-    kind.retain(|c| !"【】[]()".contains(c));
+    if kind.contains(['【','】','[',']','(',')']) {
+        kind.to_mut().retain(|c| !"【】[]()".contains(c));
+    }
     match kind.strip_suffix('题').unwrap_or(&kind) {
         "单选" | "单项选择" | "单项" | "单一选择" | "单选择" => SINGLE,
         "多选" | "多项选择" | "多项" | "多选择" => MULTI,
@@ -31,6 +34,7 @@ fn truth(s: &str) -> Option<bool> {
 }
 
 fn equivalent(a: &str, b: &str) -> bool {
+    if a == b { return true; }
     let clean = |c: &char| !c.is_whitespace();
     a.chars().filter(clean).map(super::width).eq(b.chars().filter(clean).map(super::width))
 }
@@ -139,39 +143,40 @@ pub(super) fn check(mut draft: Draft, alternate_answers: &[&str], mut issue: Str
     let kind = kind_of(&draft.kind);
     if kind != draft.kind { draft.kind = kind.into(); }
     for c in draft.choices.iter_mut().chain([&mut draft.stem, &mut draft.explanation]) {
-        if c.trim().len() != c.len() { *c = c.trim().to_owned(); }
+        let trimmed = c.trim();
+        if trimmed.len() != c.len() { *c = trimmed.to_owned(); }
         if c.contains("【图片未读取】") { issue = "图片未能读取，请补充文字或跳过该题".into(); }
     }
     while draft.choices.last().is_some_and(String::is_empty) { draft.choices.pop(); }
-    if draft.kind.is_empty() && (draft.choices.is_empty() && truth(&draft.answer).is_some()
-        || draft.choices.len() == 2 && draft.choices.iter().any(|s| truth(s) == Some(true))
-            && draft.choices.iter().any(|s| truth(s) == Some(false))) {
-        draft.kind = BOOL.into();
+    if draft.kind.is_empty() {
+        let boolean = match draft.choices.as_slice() {
+            [] => truth(&draft.answer).is_some(),
+            [a, b] => truth(a).zip(truth(b)).is_some_and(|(left, right)| left != right),
+            _ => false,
+        };
+        if boolean { draft.kind = BOOL.into(); }
     }
     if draft.kind == BOOL && draft.choices.is_empty() { draft.choices = vec!["正确".into(), "错误".into()]; }
-    let mut key = None;
-    let mut warning = "";
-    if issue.is_empty() {
-        let result = solve(&draft, &draft.answer);
-        for &alternate in alternate_answers {
-            if !alternate.is_empty() && alternate != draft.answer && norm(alternate) != norm(&draft.answer)
-                && (result.is_err() || result != solve(&draft, alternate)) {
-                issue = format!("答案不一致：{} 与 {alternate}，请核对", draft.answer);
-                break;
-            }
-        }
-        if issue.is_empty() {
-            match result {
-                Err(err) => issue = err,
-                Ok((kind, value)) => {
-                    if draft.kind != kind { draft.kind = kind.into(); }
-                    key = Some(value);
-                    if draft.choices.iter().enumerate().any(|(i,c)| draft.choices[..i].iter().any(|s| equivalent(s,c))) {
-                        warning = "选项文字重复，按原答案字母保留";
-                    }
-                }
-            }
+    if !issue.is_empty() { return Entry { draft, key: None, issue, warning: "" }; }
+    match checked_answer(&draft, alternate_answers) {
+        Err(issue) => Entry { draft, key: None, issue, warning: "" },
+        Ok((kind, value)) => {
+            if draft.kind != kind { draft.kind = kind.into(); }
+            let duplicate = draft.choices.iter().enumerate()
+                .any(|(i,c)| draft.choices[..i].iter().any(|s| equivalent(s,c)));
+            let warning = if duplicate { "选项文字重复，按原答案字母保留" } else { "" };
+            Entry { draft, key: Some(value), issue, warning }
         }
     }
-    Entry { draft, key, issue, warning }
+}
+
+fn checked_answer(draft: &Draft, alternates: &[&str]) -> Result<(&'static str, i64), String> {
+    let result = solve(draft, &draft.answer);
+    for &other in alternates {
+        if !other.is_empty() && other != draft.answer && norm(other) != norm(&draft.answer)
+            && (result.is_err() || result != solve(draft, other)) {
+            return Err(format!("答案不一致：{} 与 {other}，请核对", draft.answer));
+        }
+    }
+    result
 }

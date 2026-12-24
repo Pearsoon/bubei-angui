@@ -30,7 +30,7 @@ fn separated(s: &str) -> bool {
 }
 
 pub(super) fn markers(s: &str) -> Vec<Marker<'_>> {
-    let mut offsets = Vec::new();
+    let mut parts = Vec::new();
     let delimited = separated(s);
     let mut end = 0;
     for (i,c) in s.char_indices() {
@@ -39,7 +39,7 @@ pub(super) fn markers(s: &str) -> Vec<Marker<'_>> {
         let mut start = i;
         if let Some(prev) = s[..i].chars().next_back() {
             if !prev.is_whitespace() && !",，;；|？?。:：）)".contains(prev)
-                && (delimited || offsets.is_empty() || index != offsets.len() || prev.is_ascii_alphabetic()) {
+                && (delimited || parts.is_empty() || index != parts.len() || prev.is_ascii_alphabetic()) {
                 continue;
             }
             if width(c) != '(' {
@@ -50,29 +50,32 @@ pub(super) fn markers(s: &str) -> Vec<Marker<'_>> {
             }
         }
         end = s.len() - rest.len();
-        offsets.push((start, end, index));
+        parts.push(Marker { start, index, text: rest });
     }
-    if offsets.is_empty() {
+    if parts.is_empty() {
         let mut start = 0;
         for line in s.split('\n') {
             if let Some(c) = line.chars().next() {
                 let rest = &line[c.len_utf8()..];
                 if let Some(i) = letter(c).filter(|&i| i < 8) {
                     if rest.starts_with([' ','\t','　']) && !rest.trim().is_empty() {
-                        if i != offsets.len() { return Vec::new(); }
-                        offsets.push((start, start + line.len() - rest.trim_start().len(), i));
+                        if i != parts.len() { return Vec::new(); }
+                        let from = start + line.len() - rest.trim_start().len();
+                        parts.push(Marker { start, index: i, text: &s[from..] });
                     }
                 }
             }
             start += line.len() + 1;
         }
-        if offsets.len() < 2 { return Vec::new(); }
+        if parts.len() < 2 { return Vec::new(); }
     }
-    offsets.iter().enumerate().map(|(i,&(start,from,index))| {
-        let to = offsets.get(i+1).map_or(s.len(), |p| p.0);
-        let text = s[from..to.max(from)].trim().trim_end_matches('|').trim_end();
-        Marker { start, index, text }
-    }).collect()
+    // Each marker initially borrows the suffix; cut at the next marker in place.
+    for i in 0..parts.len() {
+        let from = s.len() - parts[i].text.len();
+        let to = parts.get(i+1).map_or(s.len(), |next| next.start);
+        parts[i].text = s[from..to.max(from)].trim().trim_end_matches('|').trim_end();
+    }
+    parts
 }
 
 pub(super) fn split(text: &str) -> (&str, Vec<String>, &'static str) {

@@ -2,23 +2,33 @@ use super::{block::parse, column, markers::{prefix, split}, Draft, Entry, Limit,
 
 pub fn recognize_table(name: &str, rows: &[Vec<String>], header: i32, columns: &[String]) -> Limit<Vec<Entry>> {
     if !(-1..=49).contains(&header) { return Err("请检查起始行"); }
-    let index = |name| columns.iter().position(|c| c == name).unwrap_or(usize::MAX);
+    // At most 13 active fields, even in a wide sparse sheet.
+    let mut active = Vec::new();
+    for (i, field) in columns.iter().enumerate() {
+        let field = field.as_str();
+        if field.is_empty() { continue; }
+        if !(matches!(field, "题干" | "题型" | "答案" | "选项" | "解析") || LETTERS.contains(&field))
+            || active.iter().any(|&(_, name)| name == field) {
+            return Err("请检查题干、选项与答案列");
+        }
+        active.push((i, field));
+    }
+    let index = |name| active.iter().find(|(_, field)| *field == name).map_or(usize::MAX, |p| p.0);
     let (stem,kind,answer,note,combined) = (index("题干"),index("题型"),index("答案"),index("解析"),index("选项"));
     let options: Vec<_> = LETTERS.iter().enumerate().filter_map(|(n,&letter)| {
         let i = index(letter);
         (i != usize::MAX).then_some((n,i))
     }).collect();
     if stem == usize::MAX || options.len() == 1 || !options.is_empty() && combined != usize::MAX
-        || options.iter().enumerate().any(|(j,p)| p.0 != j)
-        || columns.iter().enumerate().any(|(j,c)| !c.is_empty() && columns[..j].contains(c)) {
+        || options.iter().enumerate().any(|(j,p)| p.0 != j) {
         return Err("请检查题干、选项与答案列");
     }
     let mut out = Vec::new();
     for (i,row) in super::data_rows(rows, header) {
-        if !row.iter().zip(columns).any(|(v,c)| !v.is_empty() && !c.is_empty()) { continue; }
         let cell = |n: usize| row.get(n).map_or("", String::as_str);
+        if !active.iter().any(|&(i, _)| !cell(i).is_empty()) { continue; }
         if cell(answer).len() >= 3 && column(cell(answer)) == "答案" && column(cell(stem)) == "题干"
-            && columns.iter().enumerate().all(|(j, field)| field.is_empty() || column(cell(j)) == field.as_str())
+            && active.iter().all(|&(j, field)| column(cell(j)) == field)
         { continue; }
         if out.len() >= MAX { return Err(TOO_MANY); }
         let mut problem = "";

@@ -15,6 +15,10 @@ const router = useRouter()
 const title = ref('')
 const filename = ref('')
 const failure = ref('')
+function importError(cause: unknown) {
+  if (cause instanceof Error) return cause.message
+  return typeof cause === 'string' && cause ? cause : '处理题库失败，请重试'
+}
 const busy = ref(false)
 const saving = ref(false)
 const bankTitles = computed(()=>new Set(banks.value.map(b=>b.title.toLowerCase())))
@@ -96,13 +100,14 @@ async function reset() {
   appliedMapping=undefined
 }
 async function showPreviewPage(nextFilter:Filter, nextPage?:number) {
-  if (busy.value || !review.value) return
+  const current = review.value
+  if (busy.value || !current || current.filter === nextFilter && current.page === (nextPage ?? 0)) return
   busy.value=true
   failure.value=''
   try {
     applyReview(await changePage(revision,nextFilter,nextPage ?? 0))
     if (nextPage !== undefined) nextTick(()=>preview.value?.scrollIntoView({block:'start'}))
-  } catch(e) { failure.value=String(e) }
+  } catch(e) { failure.value=importError(e) }
   finally { busy.value=false }
 }
 function setHeader(next:Header | undefined, saved?:string[]) {
@@ -120,7 +125,7 @@ async function changeStart(event:Event) {
       await invoke<Header>('map_columns',{revision,sheet:sheetIndex.value,row}))
   } catch(e) {
     select.value=String(headerIndex.value)
-    failure.value=String(e)
+    failure.value=importError(e)
   } finally { busy.value=false }
 }
 function setMappingStep(mapping:boolean) {
@@ -159,7 +164,7 @@ async function parseEntries(initial?:Review) {
     hasEdits=false
     setMappingStep(false)
   } catch(e) {
-    failure.value=e instanceof Error ? e.message : String(e)
+    failure.value=importError(e)
   } finally { busy.value=false }
 }
 async function switchSheet(event: Event) {
@@ -198,7 +203,7 @@ async function loadSource() {
     source.value=data
     sheetIndex.value=preferredSheet(data.tables,data.text)
     await loadSheet(file.initial)
-  } catch(e) { failure.value=e instanceof Error ? e.message : String(e) }
+  } catch(e) { failure.value=importError(e) }
   finally { busy.value=false }
 }
 function editQuestion(e:Entry) {
@@ -219,7 +224,7 @@ async function saveEdit() {
     dialog.value?.close()
     if (next.filter!==current.filter || next.page!==current.page)
       nextTick(()=>preview.value?.scrollIntoView({block:'start'}))
-  } catch(e) { editError.value=e instanceof Error ? e.message : String(e) }
+  } catch(e) { editError.value=importError(e) }
   finally { busy.value=false }
 }
 const canSave=computed(()=> !busy.value && !duplicateTitle.value && title.value.trim() && review.value?.valid &&
@@ -341,9 +346,8 @@ async function save() {
     <button v-if="review.issues && !skipIssues && review.filter!=='issue'" class="primary" :disabled="busy" @click="showPreviewPage('issue',0)">查看 {{review.issues}} 条待修正记录</button>
     <button v-else class="primary" :disabled="!canSave" @click="save">{{saving ? '正在保存…' : '确认导入 '+review.valid+' 题'}}</button>
   </footer>
-  <AppDialog v-if="confirmChange" heading="确认继续？" @close="resolveConfirmation(false)">
+  <AppDialog v-if="confirmChange" heading="确认继续？" confirm="继续" @confirm="resolveConfirmation(true)" @close="resolveConfirmation(false)">
     <p>继续将丢失尚未保存的内容。</p>
-    <div><button @click="resolveConfirmation(false)">取消</button><button class="problem" @click="resolveConfirmation(true)">继续</button></div>
   </AppDialog>
   <dialog ref="dialog" class="edit-question" @cancel.prevent="cancelEdit" aria-labelledby="edit-title" @close="edit=undefined">
     <form v-if="edit" :inert="busy" @input="editorDirty=true" @submit.prevent="saveEdit">

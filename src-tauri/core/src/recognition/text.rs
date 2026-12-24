@@ -40,7 +40,7 @@ type Keys = BTreeMap<u32, (String, u8)>;
 
 fn parse_keys(raw: &str, explicit: bool) -> Option<Keys> {
     let cleaned = super::norm(raw);
-    let mut rest = cleaned.as_str();
+    let mut rest = cleaned.as_ref();
     let mut keys = Keys::new();
     while !rest.is_empty() {
         let (id,after) = digits(rest)?;
@@ -67,21 +67,23 @@ fn parse_keys(raw: &str, explicit: bool) -> Option<Keys> {
     Some(keys)
 }
 
-fn extract(lines: &mut Vec<&str>) -> Keys {
-    for i in (0..lines.len()).rev() {
-        let line = lines[i].trim_start_matches(['【','[']);
+fn extract(content: &str) -> (&str, Keys) {
+    let mut rest = content;
+    while !rest.is_empty() {
+        let following = &content[rest.len()..];
+        let (before, line) = rest.rsplit_once(['\n','\r']).unwrap_or(("", rest));
+        rest = before;
+        let line = line.trim().trim_start_matches(['【','[']);
         let Some(name) = ["参考答案","答案汇总","答案表","标准答案","答案"].into_iter().find(|n| line.starts_with(*n)) else { continue };
         let head = line[name.len()..].trim_start_matches(['】',']']).trim_start().trim_start_matches([':', '：']).trim();
         if !head.is_empty() && !head.starts_with(|c| width(c).is_ascii_digit()) { break; }
-        let mut tail = head.to_owned();
-        for line in &lines[i+1..] { tail.push_str(line); }
+        let tail = format!("{head}{following}");
         if let Some(keys) = parse_keys(&tail, name.contains(['汇','表'])) {
-            if !keys.is_empty() { lines.truncate(i); }
-            return keys;
+            if !keys.is_empty() { return (before, keys); }
         }
         break;
     }
-    Keys::new()
+    (content, Keys::new())
 }
 
 #[derive(Default)]
@@ -113,14 +115,50 @@ impl Block<'_> {
         }
         self.embedded && markers(line).is_empty() && (blank || inline(line).is_some())
     }
+
+    // A missing answer must not turn the next numbered question into a note.
+    fn continues_note<'a>(&self, id: u32, rest: &str, following: impl Iterator<Item=&'a str>) -> bool {
+        if self.list_item.is_none() && self.id.is_some_and(|question| id == question + 1) { return false; }
+        if typed(rest).is_some() || rest.contains(['？','?']) || inline(rest).is_some() || !markers(rest).is_empty() {
+            return false;
+        }
+        let mut next = following.filter(|s| !s.is_empty()).peekable();
+        let sequence = match self.list_item {
+            Some(prev) => id == prev + 1,
+            None => next.peek().and_then(|s| number(s)).is_some_and(|(n, _)| n == id + 1),
+        };
+        sequence && !next.take_while(|s| number(s).is_none() && heading(s).is_none())
+            .any(|s| note_answer(s, true).is_some() || !markers(s).is_empty())
+    }
+
+    fn finish(self, kind: &str, numbered: bool, keys: &mut Keys, out: &mut Vec<Entry>) -> Limit<()> {
+        if self.parts.is_empty() { return Ok(()); }
+        let stem = self.parts.join("\n");
+        if numbered && self.id.is_none() && !self.answered && !self.embedded &&
+            typed(self.parts[0]).is_none() && markers(&stem).is_empty() { return Ok(()); }
+        if out.len() >= MAX { return Err(TOO_MANY); }
+        let mut draft = Draft { source: format!("第 {} 行",self.start), stem, kind: kind.into(), ..Draft::default() };
+        let mut issue = "";
+        if let Some(id) = self.id {
+            if let Some((key, count)) = keys.get_mut(&id) {
+                if key.is_empty() || *count != 1 {
+                    issue = "题号重复，无法唯一匹配文末答案";
+                } else { draft.answer = std::mem::take(key); }
+            }
+        }
+        // A per-question prefix overrides a section heading.
+        if typed(&draft.stem).is_some() { draft.kind.clear(); }
+        out.push(parse(draft, issue));
+        Ok(())
+    }
 }
 
 pub fn recognize_text(content: &str) -> Limit<Vec<Entry>> {
     // lines() consumes LF and CRLF; legacy Word also uses standalone CR.
-    let mut lines: Vec<_> = content.lines().flat_map(|s| s.split('\r')).map(str::trim).collect();
-    let mut keys = extract(&mut lines);
+    let (content, mut keys) = extract(content);
+    let lines = content.lines().flat_map(|s| s.split('\r')).map(str::trim);
     let mut numbered = false;
-    for &line in &lines {
+    for line in lines.clone() {
         if let Some((id,_)) = number(line) {
             if heading(line).is_none() {
                 numbered = true;
@@ -133,72 +171,44 @@ pub fn recognize_text(content: &str) -> Limit<Vec<Entry>> {
     }
     let no_keys = keys.is_empty();
     let mut out = Vec::new();
-    let mut flush = |b: Block<'_>, kind: &str| -> Limit<()> {
-        if b.parts.is_empty() { return Ok(()); }
-        let stem = b.parts.join("\n");
-        if numbered && b.id.is_none() && !b.answered && !b.embedded &&
-            typed(b.parts[0]).is_none() && markers(&stem).is_empty() { return Ok(()); }
-        if out.len() >= MAX { return Err(TOO_MANY); }
-        let mut d = Draft { source: format!("第 {} 行",b.start), stem, kind: kind.into(), ..Draft::default() };
-        let mut issue = "";
-        if let Some(id) = b.id {
-            if let Some((key, count)) = keys.get_mut(&id) {
-                if key.is_empty() || *count != 1 {
-                    issue = "题号重复，无法唯一匹配文末答案";
-                } else { d.answer = std::mem::take(key); }
-            }
-        }
-        // A per-question prefix overrides a section heading.
-        if typed(&d.stem).is_some() { d.kind.clear(); }
-        out.push(parse(d, issue));
-        Ok(())
-    };
-    let mut b = Block::default();
+    let mut block = Block::default();
     let mut kind = "";
     let mut blank = false;
-    for (i,&line) in lines.iter().enumerate() {
+    let mut lines = lines.enumerate().peekable();
+    while let Some((i,line)) = lines.next() {
         if line.is_empty() { blank = true; continue; }
         if let Some(section) = heading(line) {
-            flush(std::mem::take(&mut b), kind)?;
+            std::mem::take(&mut block).finish(kind, numbered, &mut keys, &mut out)?;
             kind = section;
             continue;
         }
         let num = number(line);
-        if let Some((id, rest)) = num {
-            // Don't start a note list on the expected question number, even if its answer is missing.
-            if b.note && b.answered && no_keys && typed(rest).is_none()
-                && !rest.contains(['？','?']) && inline(rest).is_none() && markers(rest).is_empty() {
-                let mut next = lines[i+1..].iter().copied().filter(|s| !s.is_empty()).peekable();
-                let sequence = match b.list_item {
-                    Some(prev) => id == prev + 1,
-                    None => b.id.is_none_or(|question| id != question + 1)
-                        && next.peek().and_then(|s| number(s)).is_some_and(|(n, _)| n == id + 1),
-                };
-                if sequence && !next.take_while(|s| number(s).is_none() && heading(s).is_none())
-                    .any(|s| note_answer(s, true).is_some() || !markers(s).is_empty()) {
-                    b.list_item = Some(id);
-                    b.parts.push(line);
+        if no_keys && block.note && block.answered {
+            if let Some((id, rest)) = num {
+                if block.continues_note(id, rest, lines.clone().map(|(_, line)| line)) {
+                    block.list_item = Some(id);
+                    block.parts.push(line);
                     continue;
                 }
             }
         }
-        if num.is_some() || !b.parts.is_empty() && b.starts_next(line, lines.get(i+1).copied().unwrap_or(""), blank) {
-            flush(std::mem::take(&mut b), kind)?;
+        if num.is_some() || !block.parts.is_empty() && block.starts_next(line, lines.peek().map_or("", |&(_, s)| s), blank) {
+            std::mem::take(&mut block).finish(kind, numbered, &mut keys, &mut out)?;
         }
-        if b.parts.is_empty() {
-            b.id = num.map(|p| p.0);
-            b.start = i+1;
+        if block.parts.is_empty() {
+            block.id = num.map(|p| p.0);
+            block.start = i+1;
         }
         let value = num.map_or(line,|p| p.1);
-        b.parts.push(value);
+        block.parts.push(value);
         let answer = label(value,false);
-        b.awaiting = answer.is_some_and(|(_,s)| s.is_empty());
-        b.answered |= answer.is_some();
-        b.embedded |= inline(value).is_some();
-        b.note |= label(value,true).is_some();
+        block.awaiting = answer.is_some_and(|(_,s)| s.is_empty());
+        block.answered |= answer.is_some();
+        block.embedded |= inline(value).is_some();
+        block.note |= label(value,true).is_some();
         blank = false;
     }
-    flush(b, kind)?;
+    block.finish(kind, numbered, &mut keys, &mut out)?;
     for (id, (answer, count)) in keys {
         if count == 0 {
             if out.len() >= MAX { return Err(TOO_MANY); }

@@ -160,29 +160,29 @@ fn current(db: &Connection, bank: i64, mode: &str, include_text: bool) -> Result
             })
         },
     )?;
-    // While the current question is unanswered, the next action is always to
-    // submit it. Avoid a second query (and a possible scan) on open and jump.
-    if card.choice.is_none() {
-        card.pending = Some(card.position);
-    } else if card.answered < card.total {
-        let mut pos = card.position + 1;
-        // Only scan the consecutive answered run. A missing row is also unanswered.
-        let mut stmt = db.prepare_cached(
-            "SELECT position,choice IS NOT NULL FROM rounds
-             WHERE bank=?1 AND mode=?2 AND position>=?3 ORDER BY position",
-        )?;
-        for _ in 0..2 {
-            if pos > card.total { pos = 1; }
-            let mut rows = stmt.query(params![bank, mode, pos])?;
-            while let Some(row) = rows.next()? {
-                if row.get::<_, i64>(0)? != pos || !row.get::<_, bool>(1)? { break; }
-                pos += 1;
-            }
-            if pos <= card.total { break; }
-        }
-        card.pending = Some(pos);
-    }
+    card.pending = next_pending(db, bank, mode, &card)?;
     Ok(card)
+}
+
+fn next_pending(db: &Connection, bank: i64, mode: &str, card: &Card) -> Result<Option<i64>> {
+    if card.choice.is_none() { return Ok(Some(card.position)); }
+    if card.answered == card.total { return Ok(None); }
+    let mut pos = card.position + 1;
+    // Only scan the consecutive answered run. A missing row is also unanswered.
+    let mut stmt = db.prepare_cached(
+        "SELECT position,choice IS NOT NULL FROM rounds
+         WHERE bank=?1 AND mode=?2 AND position>=?3 ORDER BY position",
+    )?;
+    for _ in 0..2 {
+        if pos > card.total { pos = 1; }
+        let mut rows = stmt.query(params![bank, mode, pos])?;
+        while let Some(row) = rows.next()? {
+            if row.get::<_, i64>(0)? != pos || !row.get::<_, bool>(1)? { break; }
+            pos += 1;
+        }
+        if pos <= card.total { break; }
+    }
+    Ok(Some(pos))
 }
 
 fn clear_round(tx: &Transaction<'_>, bank: i64, mode: &str) -> Result<()> {
@@ -227,6 +227,11 @@ fn open_round(tx: &Transaction<'_>, bank: i64, mode: &str) -> Result<bool> {
         )?;
         return Ok(true);
     }
+    open_snapshot(tx, bank, mode, filter, order)
+}
+
+// The SQL fragments are fixed by open_round, never taken from user input.
+fn open_snapshot(tx: &Transaction<'_>, bank: i64, mode: &str, filter: &str, order: &str) -> Result<bool> {
     let total = tx.execute(
         &format!(
             "INSERT INTO rounds(bank,mode,position,question,active)
@@ -248,16 +253,15 @@ fn open_round(tx: &Transaction<'_>, bank: i64, mode: &str) -> Result<bool> {
 }
 
 fn record_answer(tx: &Transaction<'_>, bank: i64, mode: &str, id: i64, choice: i64) -> Result<()> {
-    let (kind, count, answer): (String, usize, i64) = tx.prepare_cached(
+    let answer: i64 = tx.prepare_cached(
         "SELECT q.kind,json_array_length(q.choices),q.answer
          FROM rounds r JOIN questions q ON q.id=r.question
          WHERE r.bank=?1 AND r.mode=?2 AND r.active=1 AND r.question=?3 AND r.choice IS NULL",
     )?.query_row(params![bank, mode, id], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        let kind = row.get_ref(0)?.as_str().map_err(|_| InvalidQuery)?;
+        if !crate::banks::valid_choice(kind, row.get(1)?, choice) { return Err(InvalidQuery); }
+        row.get(2)
     })?;
-    if !crate::banks::valid_choice(&kind, count, choice) {
-        return Err(InvalidQuery);
-    }
     let correct = answer == choice;
     tx.prepare_cached("INSERT INTO attempts(question,choice,correct) VALUES(?1,?2,?3)")?
         .execute(params![id, choice, correct])?;

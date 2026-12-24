@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { onMounted, ref, useId } from 'vue'
+import { onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { X } from '@lucide/vue'
 
-const props = defineProps<{ heading: string, dismissOnBackdrop?: boolean }>()
-defineEmits<{ close: [] }>()
+const props = defineProps<{ heading: string, dismissOnBackdrop?: boolean, confirm?: string, busy?: boolean }>()
+defineEmits<{ close: [], confirm: [] }>()
 const titleId = useId()
 const dialog = ref<HTMLDialogElement>()
 let startedOutside = false
 function outside(event: MouseEvent) {
   const el = dialog.value
-  if (!props.dismissOnBackdrop || !el || event.target !== el) return false
+  if (props.busy || !props.dismissOnBackdrop || !el || event.target !== el) return false
   // The backdrop and the dialog's inner padding share the same event target.
   const { left, right, top, bottom } = el.getBoundingClientRect()
   return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
@@ -19,18 +19,23 @@ function dismiss(event: MouseEvent) {
   startedOutside = false
 }
 onMounted(() => dialog.value?.showModal())
+onBeforeUnmount(() => dialog.value?.close())
 </script>
 
 <template>
-  <dialog ref="dialog" class="panel" :aria-labelledby="titleId" @close="$emit('close')"
+  <dialog ref="dialog" class="panel" :aria-labelledby="titleId" @close="$emit('close')" @cancel="busy && $event.preventDefault()"
     @pointerdown="startedOutside = outside($event)" @pointercancel="startedOutside = false" @click.self="dismiss">
     <header>
       <h2 :id="titleId">{{ heading }}</h2>
       <slot name="actions">
-        <button v-if="!dismissOnBackdrop" :aria-label="'关闭' + heading" @click="dialog?.close()"><X/></button>
+        <button v-if="!dismissOnBackdrop" :disabled="busy" :aria-label="'关闭' + heading" @click="dialog?.close()"><X/></button>
       </slot>
     </header>
     <slot/>
+    <div v-if="confirm">
+      <button :disabled="busy" @click="dialog?.close()">取消</button>
+      <button :disabled="busy" class="problem" @click="$emit('confirm')">{{confirm}}</button>
+    </div>
   </dialog>
 </template>
 
@@ -45,10 +50,10 @@ onMounted(() => dialog.value?.showModal())
 header { flex:none; height:2.75rem; justify-content:space-between; margin-bottom:.5rem }
 h2 { margin:0; font-size:1.2rem }
 h2:only-child { margin-inline:auto }
-button {
+header button {
   width:2.75rem; height:2.75rem; margin-right:-.65rem; display:grid; place-items:center;
   color:var(--muted); border-radius:.4rem;
 }
-button:hover { color:var(--blue) }
+header button:hover { color:var(--blue) }
 @media (max-width:370px) { .panel { padding-inline:1rem } }
 </style>

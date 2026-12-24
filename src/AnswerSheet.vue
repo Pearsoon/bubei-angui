@@ -3,20 +3,20 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppDialog from './AppDialog.vue'
 import type { Kind } from './question'
 import { scale } from './appState'
-import { groupQuestions, type Group, type Card } from './study'
+import { accuracy, positionIndex, type Group, type Card } from './study'
 
-const props = defineProps<{ card: Card, states: Uint8Array, selectedKind: Kind | '' }>()
+const props = defineProps<{ card: Card, sections: Group[], selectedKind: Kind | '' }>()
 defineEmits<{ close: [group: Group | undefined, position?: number] }>()
 const kind = ref(props.selectedKind)
 const statusFilter = ref('全部')
 const statuses = ['未答', '答对', '答错']
-const status = (number: number) => statuses[props.states[number - 1] & 3]
-const sections = computed(() => groupQuestions(props.states))
-const selected = computed(() => sections.value.find(group => group.name === kind.value))
-const grouped = computed(() => !kind.value && sections.value.length > 1)
+const states = computed(() => props.sections[0].states)
+const status = (number: number) => statuses[states.value[number - 1] & 3]
+const selected = computed(() => props.sections.find(group => group.name === kind.value))
+const grouped = computed(() => !kind.value && props.sections.length > 1)
 const stats = computed(() => {
   let total = 0, correct = 0, answered = 0
-  for (const group of sections.value) {
+  for (const group of props.sections) {
     if (kind.value && group.name !== kind.value) continue
     total += group.items.length
     answered += group.answered
@@ -37,22 +37,23 @@ const gapRem = .75
 const gridHeight = (count:number) => Math.ceil(count / columns) * rowRem
 const maxHeightRem = headingRem + 7 * rowRem
 // Keep the dialog stable as the filters change, even with a short list.
-const fullHeight = computed(() => sections.value.length > 1 ? sections.value.reduce((sum, group) =>
-  sum + gapRem + headingRem + gridHeight(group.items.length), -gapRem) : gridHeight(props.states.length))
+const fullHeight = computed(() => props.sections.length > 1 ? props.sections.reduce((sum, group) =>
+  sum + gapRem + headingRem + gridHeight(group.items.length), -gapRem) : gridHeight(states.value.length))
 
 // Offsets include the heading and each group's partially filled final row.
 const layout = computed(() => {
   const groups = []
   let top = 0, current = -1
   const statusCode = statuses.indexOf(statusFilter.value)
-  for (const section of sections.value) {
+  const bytes = states.value
+  for (const section of props.sections) {
     if (kind.value && section.name !== kind.value) continue
     const matches = statusCode < 0 ? section.items :
-      section.items.filter(number => (props.states[number - 1] & 3) === statusCode)
+      section.items.filter(number => (bytes[number - 1] & 3) === statusCode)
     if (!matches.length) continue
     if (groups.length) top += gapRem
     if (grouped.value) top += headingRem
-    const index = matches.indexOf(props.card.position)
+    const index = positionIndex(matches, props.card.position)
     if (index >= 0) current = top + (Math.floor(index / columns) + .5) * rowRem
     const height = gridHeight(matches.length)
     groups.push({ name:section.name, matches, top, height })
@@ -107,7 +108,7 @@ onUnmounted(() => window.removeEventListener('resize', resize))
     </template>
     <p class="summary">
       <span>已答 <b>{{ stats.answered }}</b> / {{ stats.total }}</span>
-      <span>正确率 <b>{{ stats.answered ? Math.round(stats.correct * 100 / stats.answered) + '%' : '—' }}</b></span>
+      <span>正确率 <b>{{ accuracy(stats.correct, stats.answered) }}</b></span>
     </p>
     <progress :value="stats.answered" :max="stats.total || 1" aria-label="已答题数"/>
     <section class="filters" aria-label="筛选题目">

@@ -126,6 +126,7 @@ pub(crate) fn insert<'a>(db: &mut Connection, title: &str, rows: impl Iterator<I
             "INSERT INTO questions(bank,kind,stem,choices,answer,explanation,image)
                                   VALUES(?1,?2,?3,?4,?5,?6,?7)",
         )?;
+        let mut choices = Vec::new();
         for q in rows {
             count += 1;
             if count > MAX_QUESTIONS || q.stem.trim().is_empty()
@@ -135,13 +136,13 @@ pub(crate) fn insert<'a>(db: &mut Connection, title: &str, rows: impl Iterator<I
             {
                 return Err(rusqlite::Error::InvalidQuery);
             }
-            let choices =
-                serde_json::to_string(&q.choices).map_err(|_| rusqlite::Error::InvalidQuery)?;
+            choices.clear();
+            serde_json::to_writer(&mut choices, q.choices).map_err(|_| rusqlite::Error::InvalidQuery)?;
             stmt.execute(params![
                 bank,
                 q.kind,
                 q.stem,
-                choices,
+                std::str::from_utf8(&choices).map_err(|_| rusqlite::Error::InvalidQuery)?,
                 q.answer,
                 q.explanation,
                 q.image

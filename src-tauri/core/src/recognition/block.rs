@@ -83,7 +83,7 @@ pub(super) fn inline(s: &str) -> Option<(&str,&str,&str)> {
         let value = tail[..end].trim();
         let key = norm(value);
         let count = key.chars().filter(char::is_ascii_alphabetic).count();
-        if matches!(key.as_str(),"对"|"错"|"正确"|"错误"|"√"|"×"|"✓"|"✗")
+        if matches!(key.as_ref(),"对"|"错"|"正确"|"错误"|"√"|"×"|"✓"|"✗")
             || (1..=8).contains(&count) && key.chars().all(|c| matches!(c, 'A'..='H'|','|'、')) {
             return Some((&s[..pos], value, &tail[end+close.len_utf8()..]));
         }
@@ -91,49 +91,41 @@ pub(super) fn inline(s: &str) -> Option<(&str,&str,&str)> {
     None
 }
 
-pub(super) fn parse(mut d: Draft, mut problem: &str) -> Entry {
-    let body = std::mem::take(&mut d.stem);
+fn split_note(note: &str, has_answer: bool) -> (&str, &str) {
+    for (i, _) in note.match_indices('\n') {
+        let next = &note[i+1..];
+        if !next.starts_with(['【','[','答','正','参','标','试']) { continue; }
+        let line = next.lines().next().unwrap_or("");
+        if let Some(answer) = note_answer(line, has_answer) {
+            return (note[..i].trim(), next[line.len() - answer.len()..].trim());
+        }
+    }
+    (note, "")
+}
+
+pub(super) fn parse(mut draft: Draft, mut problem: &str) -> Entry {
+    let body = std::mem::take(&mut draft.stem);
     let mut text = body.trim();
     if let Some((kind,rest)) = typed(text) {
-        let declared = kind_of(&d.kind);
+        let declared = kind_of(&draft.kind);
         if !declared.is_empty() && declared != kind_of(kind) {
             problem = "题型列与题干标注不一致，请核对";
         }
-        d.kind = kind.into();
+        draft.kind = kind.into();
         text = rest;
     }
-    let mut explanation = "";
-    let mut from_note = "";
-    if let Some((pos, note)) = label(text, true) {
-        text = &text[..pos];
-        explanation = note.trim();
-        let has_answer = label(text, false).is_some();
-        for (i,_) in explanation.match_indices('\n') {
-            let next = &explanation[i+1..];
-            if next.starts_with(['【','[','答','正','参','标','试']) {
-                let line = next.lines().next().unwrap_or("");
-                if let Some(answer) = note_answer(line, has_answer) {
-                    let offset = line.len() - answer.len();
-                    from_note = next[offset..].trim();
-                    explanation = explanation[..i].trim();
-                    break;
-                }
-            }
-        }
-    }
-    if d.explanation.is_empty() { d.explanation = explanation.into(); }
-    let mut answer = "";
-    if let Some((pos,value)) = label(text, false) {
-        answer = value.trim();
-        text = &text[..pos];
-    }
-    if answer.is_empty() { answer = from_note; }
+    let (body_text, note) = label(text, true).map_or((text, ""), |(pos, note)| (&text[..pos], note.trim()));
+    let labeled = label(body_text, false);
+    let (explanation, from_note) = split_note(note, labeled.is_some());
+    if draft.explanation.is_empty() { draft.explanation = explanation.into(); }
+    let (mut text, answer) = labeled.map_or((body_text, ""), |(pos, value)| (&body_text[..pos], value.trim()));
+    let answer = if answer.is_empty() { from_note } else { answer };
     // A plain stem with separate option columns already owns the exact text.
-    if !d.choices.is_empty() && text.len() == body.len() && !text.contains(['(', '（']) {
-        d.stem = body;
-        return check(d, &[], problem.into());
+    if !draft.choices.is_empty() && text.len() == body.len() && !text.contains(['(', '（']) {
+        draft.stem = body;
+        return check(draft, &[], problem.into());
     }
-    let mut external = std::mem::take(&mut d.answer);
+    let mut external = std::mem::take(&mut draft.answer);
     let mut embedded = "";
     let replaced;
     if let Some((before,key,after)) = inline(text) {
@@ -142,7 +134,7 @@ pub(super) fn parse(mut d: Draft, mut problem: &str) -> Entry {
         let option_a = letter == "A" && inline(after).is_some_and(|(_,v,_)| norm(v) == "B");
         let unit = letter.len() == 1 && (["安培","电流单位","单位","电容","法拉","亨利","库仑","安时","伏特"]
             .iter().any(|&word| before.trim_end().ends_with(word)) ||
-            d.choices.is_empty() && !other.is_empty() && norm(other) != letter && markers(after).is_empty());
+            draft.choices.is_empty() && !other.is_empty() && norm(other) != letter && markers(after).is_empty());
         if !option_a && !unit && markers(before).is_empty() {
             embedded = key;
             replaced = format!("{before}（　）{after}");
@@ -150,13 +142,13 @@ pub(super) fn parse(mut d: Draft, mut problem: &str) -> Entry {
         }
     }
     let primary = if answer.is_empty() { embedded } else { answer };
-    d.answer = if primary.is_empty() { std::mem::take(&mut external) } else { primary.into() };
-    if d.choices.is_empty() {
+    draft.answer = if primary.is_empty() { std::mem::take(&mut external) } else { primary.into() };
+    if draft.choices.is_empty() {
         let (stem, choices, issue) = split(text);
-        d.choices = choices;
+        draft.choices = choices;
         text = stem;
         if problem.is_empty() { problem = issue; }
     }
-    d.stem = text.trim().into();
-    check(d, &[embedded, from_note, &external], problem.into())
+    draft.stem = text.trim().into();
+    check(draft, &[embedded, from_note, &external], problem.into())
 }

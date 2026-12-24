@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { goBack } from './navigation'
 import { isTauri } from '@tauri-apps/api/core'
@@ -7,7 +7,7 @@ import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
   ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check,
 } from '@lucide/vue'
-import { autoNext, autoNextDelay, error, maxDelay, resize, saveSettings, scale, shuffleChoices, toggleAutoNext } from './appState'
+import { autoNext, autoNextDelay, error, maxDelay, resize, saveSettings, scale, shuffleChoices } from './appState'
 import { banks, loadBanks, selectBank, removeBank, type Summary } from './banks'
 import AppDialog from './AppDialog.vue'
 import StudyStats from './StudyStats.vue'
@@ -19,17 +19,11 @@ const route = useRoute()
 const activeBank = computed<Summary | undefined>(()=>banks.value[0])
 const bankBusy = ref(false)
 const bankToRemove = ref<Summary>()
-const deleteDialog = ref<HTMLDialogElement>()
 const settingsOpen = ref(false)
 const delayText = computed(() => autoNextDelay.value === 0 ? '立即' : autoNextDelay.value.toFixed(1) + ' 秒')
 const loadError = ref('')
 let dayRefresh: Promise<void> | undefined
 onBeforeRouteLeave(to => !bankBusy.value || to.name === 'home' || to.name === 'me' || to.name === 'banks')
-async function confirmRemoval(bank:Summary) {
-  bankToRemove.value=bank
-  await nextTick()
-  deleteDialog.value?.showModal()
-}
 async function switchBank(bankId:number) {
   if (bankBusy.value) return
   if (activeBank.value?.id === bankId) return goBack(router)
@@ -49,9 +43,8 @@ async function deleteBank() {
   try {
     await dayRefresh
     await removeBank(bank)
-    deleteDialog.value?.close()
-  } catch { deleteDialog.value?.close(); error.value = '删除失败，请重试' }
-  finally { bankBusy.value = false; refreshDay() }
+  } catch { error.value = '删除失败，请重试' }
+  finally { bankToRemove.value = undefined; bankBusy.value = false; refreshDay() }
 }
 const loading = ref(true)
 const progress = computed(() => {
@@ -92,7 +85,7 @@ function refreshDay() {
 }
 watch(() => route.name, () => {
   settingsOpen.value = false
-  deleteDialog.value?.close()
+  bankToRemove.value = undefined
   refreshDay()
 })
 onMounted(() => {
@@ -165,15 +158,13 @@ onUnmounted(() => {
             <span class="counts"><CircleX class="wrong"/>错题 {{bank.wrong}}<Bookmark class="favorites"/>收藏 {{bank.favorites}}</span>
           </button>
           <button class="delete" :disabled="bankBusy" :aria-label="'删除题库 '+bank.title"
-            @click="confirmRemoval(bank)"><Trash2/></button>
+            @click="bankToRemove=bank"><Trash2/></button>
         </article>
       </template>
-      <dialog v-if="bankToRemove" ref="deleteDialog" aria-labelledby="delete-title" @close="bankToRemove=undefined"
-        @cancel="bankBusy && $event.preventDefault()">
-        <h2 id="delete-title">删除「{{bankToRemove.title}}」？</h2>
-        <p>这套题库的 {{bankToRemove.total}} 道题、错题、收藏和答题记录将一起删除，无法恢复。</p>
-        <div><button :disabled="bankBusy" @click="deleteDialog?.close()">取消</button><button :disabled="bankBusy" class="problem" @click="deleteBank">确认删除</button></div>
-      </dialog>
+      <AppDialog v-if="bankToRemove" heading="删除题库？" confirm="确认删除" :busy="bankBusy"
+        @close="bankToRemove=undefined" @confirm="deleteBank">
+        <p>「{{bankToRemove.title}}」的 {{bankToRemove.total}} 道题、错题、收藏和答题记录将一起删除，无法恢复。</p>
+      </AppDialog>
     </main>
     <main v-show="route.name === 'me'" class="me" :inert="bankBusy">
       <header>我的
@@ -183,7 +174,7 @@ onUnmounted(() => {
         <button class="row" role="switch" :aria-checked="shuffleChoices" @click="shuffleChoices = !shuffleChoices; saveSettings()">
           选项乱序<span aria-hidden="true"></span>
         </button>
-        <button class="row" role="switch" :aria-checked="autoNext" @click="toggleAutoNext">
+        <button class="row" role="switch" :aria-checked="autoNext" @click="autoNext = !autoNext; saveSettings()">
           答对后自动下一题<span aria-hidden="true"></span>
         </button>
         <section class="advance-detail">
