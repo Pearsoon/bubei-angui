@@ -85,6 +85,7 @@ pub(crate) const MAX_QUESTIONS: usize = 10_000;
 pub(crate) struct Row<'a> {
     pub kind: &'a str,
     pub stem: &'a str,
+    pub image: Option<&'a str>,
     pub choices: &'a [String],
     pub answer: i64,
     pub explanation: &'a str,
@@ -107,7 +108,7 @@ pub fn valid_choice(kind: &str, n: usize, value: i64) -> bool {
 #[cfg(test)]
 pub fn import(db: &mut Connection, title: &str, rows: &[Question]) -> Result<()> {
     insert(db, title, rows.iter().map(|q| Row {
-        kind: &q.kind, stem: &q.stem, choices: &q.choices, answer: q.answer, explanation: &q.explanation,
+        kind: &q.kind, stem: &q.stem, choices: &q.choices, answer: q.answer, explanation: &q.explanation, image: None,
     }))
 }
 
@@ -122,8 +123,8 @@ pub(crate) fn insert<'a>(db: &mut Connection, title: &str, rows: impl Iterator<I
     let bank = tx.last_insert_rowid();
     {
         let mut stmt = tx.prepare(
-            "INSERT INTO questions(bank,kind,stem,choices,answer,explanation)
-                                  VALUES(?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO questions(bank,kind,stem,choices,answer,explanation,image)
+                                  VALUES(?1,?2,?3,?4,?5,?6,?7)",
         )?;
         for q in rows {
             count += 1;
@@ -142,7 +143,8 @@ pub(crate) fn insert<'a>(db: &mut Connection, title: &str, rows: impl Iterator<I
                 q.stem,
                 choices,
                 q.answer,
-                q.explanation
+                q.explanation,
+                q.image
             ])?;
         }
     }

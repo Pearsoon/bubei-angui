@@ -64,12 +64,39 @@ function listPrefix(bytes?:Uint8Array) {
   }
 }
 
-function word(document:Uint8Array, numbering:Uint8Array) {
-  if (!document.length) throw Error('缺少 Word 正文，请另存为 .docx')
+function word(files:Map<string,Uint8Array>) {
+  const document=files.get('word/document.xml')
+  if (!document?.length) throw Error('缺少 Word 正文，请另存为 .docx')
   const doc=xml(document)
   const body=all(doc,'body')[0]
   if(!body) throw Error('Word 正文为空')
-  const prefix=listPrefix(numbering.length ? numbering : undefined)
+  const prefix=listPrefix(files.get('word/numbering.xml'))
+  const rels=files.get('word/_rels/document.xml.rels')
+  const targets=new Map<string,string>()
+  if (rels) for (const rel of all(xml(rels),'Relationship')) {
+    const path=rel.getAttribute('Target') || ''
+    if (rel.getAttribute('TargetMode')!=='External' && rel.getAttribute('Type')?.endsWith('/image')) {
+      targets.set(rel.getAttribute('Id') || '',path.startsWith('/') ? path.slice(1) : 'word/'+path)
+    }
+  }
+  const images:string[]=[]
+  let total=0
+  function picture(el:Element) {
+    const ref=all(el,'blip')[0] || all(el,'imagedata')[0]
+    const id=ref && Array.from(ref.attributes).find(a=>a.localName==='embed' || a.localName==='id')?.value
+    const path=id && targets.get(id)
+    const bytes=path?.startsWith('word/media/') && files.get(path)
+    if (!bytes) return '【图片未读取】'
+    const type=bytes[0]===255 && bytes[1]===216 && bytes[2]===255 ? 'jpeg' :
+      bytes[0]===137 && bytes[1]===80 && bytes[2]===78 && bytes[3]===71 ? 'png' : ''
+    if (!type) return '【图片未读取】'
+    total+=bytes.length
+    if (total>10*1024*1024) throw Error('题图超过 10 MB，请拆分文件')
+    let binary=''
+    for (let i=0;i<bytes.length;i+=8192) binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+    const index=images.push('data:image/'+type+';base64,'+btoa(binary))-1
+    return '\x1a'+index+'\x1a'
+  }
   const paragraph=(p:Element)=>{
     let s=''
     for (const run of all(p,'r')) {
@@ -78,9 +105,11 @@ function word(document:Uint8Array, numbering:Uint8Array) {
         if (el.localName==='t') s+=el.textContent
         if (el.localName==='tab') s+='\t'
         if (el.localName==='br' || el.localName==='cr') s+='\n'
+        if (el.localName==='drawing' || el.localName==='pict') s+=picture(el)
       }
     }
-    return prefix(p,s.trim())
+    // Some exports contain literal formatting tags inside Word text runs.
+    return prefix(p,s.replace(/<\/?(?:p|span|br)\b[^>]*>/gi,' ').trim())
   }
   const paragraphs:string[]=[], tables:string[][][]=[]
   let lines:string[]=[]
@@ -94,7 +123,7 @@ function word(document:Uint8Array, numbering:Uint8Array) {
       all(tr,'tc').filter(td=>td.closest('tr')===tr).map(td=>all(td,'p').map(paragraph).join('\n').trim())))
   }
   paragraphs.push(lines.join('\n'))
-  return {paragraphs,tables,images:!!(all(doc,'drawing').length || all(doc,'pict').length)}
+  return {paragraphs,tables,images}
 }
 
 // Only DOCX needs the platform XML parser. All other formats stay in Rust.
@@ -119,6 +148,15 @@ export async function pickSource(paste?:string) {
     return data
   }
   const name=decode(field())
-  const doc=word(field(),field())
+  const files=new Map<string,Uint8Array>()
+  while (pos<buffer.byteLength) files.set(decode(field()),field())
+  const doc=word(files)
+  // Decode sequentially so a broken picture can be flagged without dropping the question.
+  for (const [i,url] of doc.images.entries()) {
+    const img=new Image()
+    img.src=url
+    try { await img.decode() }
+    catch { doc.images[i]='' }
+  }
   return {...ready(bufferOf(await invoke<Packet>('open_source',{word:doc}))),name}
 }

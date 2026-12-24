@@ -3,20 +3,17 @@ import { ref, shallowRef, computed, onMounted, onUnmounted, nextTick } from 'vue
 import { useRouter } from 'vue-router'
 import { goBack } from './navigation'
 import { invoke } from '@tauri-apps/api/core'
-import { ChevronLeft, FileUp, Download, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
+import { ChevronLeft, FileUp, ShieldCheck, Pencil, Files, ClipboardPaste } from '@lucide/vue'
 import { pickSource, type Source } from './importer'
 import { columnProblem, dataColumns, fieldName, fields, preferredSheet, suggestedColumns, type Header } from './tables'
 import { labels, questionKinds } from './question'
 import { changePage, recognize, type Draft, type Entry, type Filter } from './recognition'
 import { banks, loadBanks } from './banks'
-import { scale } from './appState'
 import AppDialog from './AppDialog.vue'
 
 const router = useRouter()
-const desktop = !!import.meta.env.DESKTOP
 const title = ref('')
 const filename = ref('')
-const notice = ref('')
 const failure = ref('')
 const busy = ref(false)
 const saving = ref(false)
@@ -77,10 +74,6 @@ onMounted(async()=>{
   try { await loadBanks(false) }
   catch { failure.value = '未能读取本地题库' }
 })
-async function saveTemplate() {
-  try { notice.value = '已保存至 '+await invoke<string>('save_template') }
-  catch(e) { notice.value = String(e) }
-}
 function closeSource() {
   if (!revision) return
   const id=revision
@@ -96,7 +89,7 @@ async function reset() {
   void closeSource()
   source.value=undefined
   review.value=undefined
-  notice.value=failure.value=filename.value=''
+  failure.value=filename.value=''
   showColumns.value=false
   setHeader(undefined)
   skipIssues.value=false
@@ -190,7 +183,7 @@ function loadSheet(initial?:Review) {
 async function loadSource() {
   if (busy.value) return
   busy.value=true
-  notice.value=failure.value=''
+  failure.value=''
   try {
     const file=await pickSource(paste.value ? pastedText.value : undefined)
     if (!file) return
@@ -273,8 +266,6 @@ async function save() {
       <p>Word 和 TXT 支持题号、同行或分行选项、题后答案和解析，也能匹配文末的编号答案。</p>
       <div class="example">1. 下列哪些是偶数？<br>A. 2　 B. 3　 C. 4<br>答案：AC　解析：2 和 4 能被 2 整除。</div>
       <p>表格会自动识别题干、选项和答案。一次最多 10,000 题。</p>
-      <button v-if="desktop && scale" class="textlink" @click="saveTemplate"><Download/>保存 Excel 模板</button>
-      <p v-if="notice" role="status">{{notice}}</p>
       <p class="privacy"><ShieldCheck/>只在本机识别，不上传文件</p>
     </template>
     <template v-else>
@@ -326,6 +317,7 @@ async function save() {
           <div class="import-line"><small>{{e.draft.source}} {{e.draft.kind}}</small>
             <button @click="editQuestion(e)"><Pencil/>修改</button></div>
           <b>{{e.draft.stem || '（缺少题干）'}}</b>
+          <img v-if="e.draft.image" :src="e.draft.image" class="question-image" alt="题目配图">
           <p v-for="(opt,j) in e.draft.choices" :key="j">{{labels[j]}}. {{opt}}</p>
           <p class="key">答案：{{e.draft.answer || '未识别'}}</p>
           <p v-if="e.draft.explanation">解析：{{e.draft.explanation}}</p>
@@ -362,6 +354,7 @@ async function save() {
           <option value="">自动判断</option><option v-for="kind in questionKinds" :key="kind">{{kind}}</option>
         </select></label>
         <label>题干<textarea v-model="edit.stem" rows="3"/></label>
+        <img v-if="edit.image" :src="edit.image" class="question-image" alt="题目配图">
         <label>选项 · 每行一个，不用写字母
           <textarea :value="edit.choices.join('\n')" rows="5" @input="edit.choices=($event.target as HTMLTextAreaElement).value.split('\n')" />
         </label>

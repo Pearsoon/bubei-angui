@@ -78,6 +78,7 @@ impl Review {
     pub fn edit(&mut self, index: usize, mut draft: Draft) -> Result<(), String> {
         let old = self.entries.get_mut(index).ok_or("该题目已失效")?;
         draft.source.clone_from(&old.draft.source);
+        draft.image.clone_from(&old.draft.image);
         let next = check_draft(draft);
         if next.key.is_none() { return Err(next.issue); }
         // Only valid edits reach here. Keep filtered pages in source order.
@@ -104,7 +105,7 @@ impl Review {
             let draft = &entry.draft;
             Some(banks::Row {
                 kind: &draft.kind, stem: &draft.stem, choices: &draft.choices,
-                answer: entry.key?, explanation: &draft.explanation,
+                answer: entry.key?, explanation: &draft.explanation, image: draft.image.as_deref(),
             })
         });
         banks::insert(&mut db.conn, title, rows)

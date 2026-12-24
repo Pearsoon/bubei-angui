@@ -130,6 +130,7 @@ pub fn recognize_text(content: &str) -> Limit<Vec<Entry>> {
             }
         }
     }
+    let no_keys = keys.is_empty();
     let mut out = Vec::new();
     let mut flush = |b: Block<'_>, kind: &str| -> Limit<()> {
         if b.parts.is_empty() { return Ok(()); }
@@ -162,6 +163,15 @@ pub fn recognize_text(content: &str) -> Limit<Vec<Entry>> {
             continue;
         }
         let num = number(line);
+        // Numbered lists inside an explanation are not new questions.
+        if b.note && b.answered && no_keys && typed(b.parts[0]).is_some()
+            && num.is_some_and(|(_, rest)| typed(rest).is_none())
+            && !line.contains(['？','?']) && inline(line).is_none() && markers(line).is_empty()
+            && !lines[i+1..].iter().take_while(|s| number(s).is_none() && heading(s).is_none())
+                .any(|s| super::block::note_answer(s, true).is_some() || !markers(s).is_empty()) {
+            b.parts.push(line);
+            continue;
+        }
         if num.is_some() || !b.parts.is_empty() && b.starts_next(line, lines.get(i+1).copied().unwrap_or(""), blank) {
             flush(std::mem::take(&mut b), kind)?;
         }

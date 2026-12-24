@@ -63,6 +63,17 @@ fn resolve(original: &str, kind: &str, choices: &[String]) -> Result<(i64, usize
             return Ok((1 << i, 1));
         }
     }
+    // Exported keys such as B（工会） carry both a letter and its option text.
+    if let Some((letter, detail)) = original.split_once(['（','(']) {
+        if let (Some(c), Some(text)) = (letter.trim().chars().next(), detail.strip_suffix(['）',')'])) {
+            let c = super::width(c).to_ascii_uppercase();
+            if letter.trim().chars().count() == 1 && ('A'..='H').contains(&c) {
+                let i = (c as u8 - b'A') as usize;
+                if choices.get(i).is_some_and(|s| equivalent(s, text)) { return Ok((1 << i, 1)); }
+                return Err("答案字母与选项文字不一致");
+            }
+        }
+    }
     let mut matched = choices.iter().enumerate()
         .filter_map(|(i, s)| equivalent(s, original).then_some(i));
     if let Some((mask, count)) = letters(token(&norm(original))) {
@@ -129,6 +140,7 @@ pub(super) fn check(mut draft: Draft, alternate_answers: &[&str], mut issue: Str
     if kind != draft.kind { draft.kind = kind.into(); }
     for c in draft.choices.iter_mut().chain([&mut draft.stem, &mut draft.explanation]) {
         if c.trim().len() != c.len() { *c = c.trim().to_owned(); }
+        if c.contains("【图片未读取】") { issue = "图片未能读取，请补充文字或跳过该题".into(); }
     }
     while draft.choices.last().is_some_and(String::is_empty) { draft.choices.pop(); }
     if draft.kind.is_empty() && (draft.choices.is_empty() && truth(&draft.answer).is_some()

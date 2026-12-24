@@ -4,6 +4,7 @@ export interface Draft {
   source: string
   kind: string
   stem: string
+  image?: string
   choices: string[]
   answer: string
   explanation: string

@@ -177,6 +177,7 @@ onMounted(() => {
     </div>
     <main ref="questionPanel" class="question">
       <h1>{{card.stem}}</h1>
+      <img v-if="card.image" :src="card.image" class="question-image" alt="题目配图">
       <button v-for="(index,position) in order" :key="card.id + ':' + index" class="option"
         :disabled="card.choice !== null" :aria-busy="busy"
         :aria-pressed="isMultiChoice ? contains(card.choice ?? selectionMask,index) : undefined"

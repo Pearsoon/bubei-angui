@@ -118,8 +118,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             overview,
             preferences,
-            #[cfg(desktop)]
-            desktop::save_template,
             importer::open_source,
             importer::map_columns,
             importer::recognize,

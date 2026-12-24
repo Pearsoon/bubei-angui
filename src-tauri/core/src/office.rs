@@ -2,6 +2,7 @@ use calamine::{Data, DataRef, Reader, Xls, Xlsx};
 use std::io::{Cursor, Read};
 
 const LIMIT: usize = 10 * 1024 * 1024;
+const IMAGE_LIMIT: usize = 16 * 1024 * 1024; // Includes base64 overhead.
 const INVALID: &str = "文档格式异常或已加密";
 const CHECK_FORMAT: &str = "部分数字按原始值读取，请核对前导零、百分比和日期等格式。";
 const TOO_LARGE: &str = "表格范围过大，请去掉空白行列或拆分工作表";
@@ -15,6 +16,7 @@ pub struct Source {
     text: String,
     tables: Vec<Table>,
     notice: &'static str,
+    images: Vec<String>,
 }
 
 struct Table {
@@ -33,7 +35,7 @@ pub enum Opened {
 pub struct Word {
     paragraphs: Vec<String>,
     tables: Vec<Vec<Vec<String>>>,
-    images: bool,
+    images: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -122,7 +124,10 @@ impl Source {
         }
         text.extend(lines);
         source.text = text.join("\n");
-        if word.images { source.notice = "文档含图片，本次只读取文字，请核对图示题。"; }
+        if word.images.iter().map(String::len).sum::<usize>() > IMAGE_LIMIT {
+            return Err("题图过大，请拆分文件");
+        }
+        source.images = word.images;
         Ok(source)
     }
 
@@ -148,7 +153,7 @@ impl Source {
     pub fn initial(&self) -> Result<(Preview<'_>, Option<Vec<Entry>>)> {
         let view = self.preview();
         let entries = match view.tables.as_slice() {
-            [] if view.text => Some(recognition::recognize_text(&self.text)?),
+            [] if view.text => Some(self.recognize(-1, -1, &[])?),
             [only] if !view.text && only.header.score > 0 &&
                 self.tables[0].rows.len() <= crate::banks::MAX_QUESTIONS + 1 => {
                 let header = &only.header;
@@ -170,9 +175,40 @@ impl Source {
     }
 
     pub fn recognize(&self, sheet: i32, row: i32, columns: &[String]) -> Result<Vec<Entry>> {
-        if sheet == -1 { return recognition::recognize_text(&self.text); }
-        let table = self.tables.get(sheet as usize).ok_or(INVALID)?;
-        recognition::recognize_table(&table.name, &table.rows, row, columns)
+        let mut entries = if sheet == -1 {
+            recognition::recognize_text(&self.text)?
+        } else {
+            let table = self.tables.get(sheet as usize).ok_or(INVALID)?;
+            recognition::recognize_table(&table.name, &table.rows, row, columns)?
+        };
+        // Resolve picture references only after splitting questions, never parse image bytes as text.
+        if self.images.is_empty() { return Ok(entries); }
+        let mut remaining = IMAGE_LIMIT;
+        for entry in &mut entries {
+            let d = &mut entry.draft;
+            if let Some((before, tail)) = d.stem.split_once('\x1a') {
+                let (id, after) = tail.split_once('\x1a').ok_or(INVALID)?;
+                if let Some(image) = id.parse::<usize>().ok().and_then(|i| self.images.get(i))
+                    .filter(|s| s.starts_with("data:image/png;base64,") || s.starts_with("data:image/jpeg;base64,")) {
+                    remaining = remaining.checked_sub(image.len()).ok_or("题图过大，请拆分文件")?;
+                    d.image = Some(image.clone());
+                }
+                d.stem = format!("{before}{after}").trim().to_owned();
+                if d.image.is_none() || d.stem.is_empty() {
+                    if d.image.is_none() { d.stem.push_str("【图片未读取】"); }
+                    entry.key = None;
+                    entry.issue = "请核对题干和图片".into();
+                }
+            }
+            for field in d.choices.iter_mut().chain([&mut d.stem, &mut d.answer, &mut d.explanation]) {
+                if field.contains('\x1a') {
+                    *field = field.split('\x1a').step_by(2).collect::<Vec<_>>().join("【图片未读取】");
+                    entry.key = None;
+                    entry.issue = "每题仅支持一张题干配图，请核对或跳过".into();
+                }
+            }
+        }
+        Ok(entries)
     }
 }
 
@@ -208,16 +244,25 @@ pub fn read(name: &str, reader: impl Read) -> Result<Opened> {
             let mut out = vec![0]; // DOCX packet; other replies start with JSON '['.
             out.extend_from_slice(&(name.len() as u32).to_le_bytes());
             out.extend_from_slice(name.as_bytes());
-            for path in ["word/document.xml", "word/numbering.xml"] {
-                let offset = out.len();
-                out.extend_from_slice(&0u32.to_le_bytes());
-                if archive.file_names_raw().any(|file| file == path.as_bytes()) {
-                    let file = archive.by_name(path).map_err(|_| INVALID)?;
-                    let size = file.size();
-                    let bytes_read = file.take(size+1).read_to_end(&mut out).map_err(|_| INVALID)?;
-                    if bytes_read as u64 != size { return Err(INVALID); }
-                    out[offset..offset+4].copy_from_slice(&(bytes_read as u32).to_le_bytes());
+            let mut media = 0;
+            for i in 0..archive.len() {
+                let file = archive.by_index_raw(i).map_err(|_| INVALID)?;
+                let path = file.name().map_err(|_| INVALID)?;
+                if path.starts_with("word/media/") && !file.is_dir() {
+                    media += file.size();
+                    if media > LIMIT as u64 { return Err("题图超过 10 MB，请拆分文件"); }
+                } else if !matches!(path.as_ref(), "word/document.xml" | "word/numbering.xml" | "word/_rels/document.xml.rels") {
+                    continue;
                 }
+                out.extend_from_slice(&(path.len() as u32).to_le_bytes());
+                out.extend_from_slice(path.as_bytes());
+                drop(file);
+                let file = archive.by_index(i).map_err(|_| INVALID)?;
+                let offset = out.len();
+                let size = file.size();
+                out.extend_from_slice(&(size as u32).to_le_bytes());
+                file.take(size+1).read_to_end(&mut out).map_err(|_| INVALID)?;
+                if out.len() - offset - 4 != size as usize { return Err(INVALID); }
             }
             return Ok(Opened::Word(out));
         }
@@ -241,6 +286,7 @@ fn parse(bytes: &[u8], word: bool) -> Result<Source> {
                 '\u{14}' => if let Some(start) = field.take() { source.text.truncate(start); },
                 '\u{15}' => field = None,
                 '\u{7}' | '\u{b}' | '\u{c}' => source.text.push('\n'),
+                '\u{1}' | '\u{8}' => source.text.push_str("【图片未读取】"),
                 _ => source.text.push(c),
             }
         }
@@ -474,8 +520,27 @@ mod tests {
             let Opened::Ready(s) = read("a.txt", bytes).unwrap() else { panic!() };
             assert_eq!(s.recognize(-1,-1,&[]).unwrap()[0].key, Some(0));
         }
-        let Opened::Ready(book) = read("a.XLSX", &include_bytes!("../../template.xlsx")[..]).unwrap() else { panic!() };
-        assert_eq!(book.preview().tables[0].header.columns[1], "题干");
+        assert!(read("a.XLSX", &b"invalid"[..]).is_err());
+    }
+
+    #[test]
+    fn word_images_follow_the_question_through_edits_and_practice() {
+        use crate::{Action, Review, Store};
+        let image = "data:image/png;base64,AA==";
+        let source = Source::word(Word {
+            paragraphs: vec!["1.【判断】示意图\n\x1a0\x1a\n答案：对\n2.缺图【图片未读取】\n答案：错\n3.坏图\x1a1\x1a\n答案：对\n4.两张图\x1a0\x1a\x1a0\x1a\n答案：对".into()],
+            tables: vec![], images: vec![image.into(), String::new()],
+        }).unwrap();
+        let entries = source.initial().unwrap().1.unwrap();
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].draft.stem, "示意图");
+        assert!(entries[1..].iter().all(|e| e.key.is_none()));
+        let mut review = Review::new(entries);
+        review.edit(0, recognition::Draft { stem:"修改后".into(), answer:"对".into(), ..Default::default() }).unwrap();
+        let mut db = Store::open(":memory:").unwrap();
+        review.save(&mut db, "图示", true).unwrap();
+        let card = db.practice(1, "ordered", Action::Open).unwrap().unwrap();
+        assert_eq!(serde_json::to_value(card).unwrap()["image"], image);
     }
 
     #[test]
@@ -505,15 +570,6 @@ mod tests {
         let text = Source::pasted("1. 甲题\tA.甲\tB.乙\t答案：B\n2. 乙题\tA.丙\tB.丁\t答案：A".into()).unwrap();
         assert!(text.preview().tables.is_empty());
         assert_eq!(text.recognize(-1,-1,&[]).unwrap().len(),2);
-    }
-
-    #[test]
-    fn empty_template_keeps_header_and_instructions() {
-        let source = parse(include_bytes!("../../template.xlsx"), false).unwrap();
-        assert_eq!(source.tables.len(), 2);
-        assert_eq!(source.tables[0].rows.len(), 1);
-        assert_eq!(source.tables[0].rows[0][1], "题干");
-        assert_eq!(source.tables[0].rows[0][10], "答案");
     }
 
     #[test]

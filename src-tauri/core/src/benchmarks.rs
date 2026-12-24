@@ -54,7 +54,6 @@ fn study_workload() -> Result<()> {
     assert_eq!((sheet.len(), sheet[21], sheet[22]), (10_000, 1, 0));
     measure("sheet_10000", || study::answer_sheet(&db.conn, bank, mode).unwrap());
     measure("sheet_reopen_10000", || db.answer_sheet(bank, mode).unwrap());
-    let template = include_bytes!("../../template.xlsx");
     let mut sample = vec![vec!["练习说明".to_string(); 12]; 49];
     sample.push(["题目", "选项一", "选项二", "正确答案（必填）"].map(String::from).to_vec());
     assert_eq!(recognition::detect_header(&sample).score, 10);
@@ -77,6 +76,5 @@ fn study_workload() -> Result<()> {
     let prose = || recognition::recognize_text(&content).unwrap();
     assert_eq!(prose().iter().filter(|e| e.key == Some(1)).count(), 1000);
     measure("recognize_text_1000", prose);
-    measure("xlsx_template", || read_source("sample.xlsx", &template[..]).unwrap());
     Ok(())
 }

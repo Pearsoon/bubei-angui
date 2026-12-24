@@ -5,7 +5,8 @@ const TYPES: [&str; 11] = ["单项选择题","多项选择题","单选题","多�
 pub(super) fn typed(line: &str) -> Option<(&str, &str)> {
     let value = line.strip_prefix(['【','[','(','（']).unwrap_or(line);
     TYPES.iter().find_map(|&name| {
-        let rest = value.strip_prefix(name)?.strip_prefix(['】',']',')','）',':','：'])?;
+        let tail = value.strip_prefix(name)?;
+        let rest = tail.strip_prefix("·精选】").or_else(|| tail.strip_prefix(['】',']',')','）',':','：']))?;
         Some((name, rest.trim_start()))
     })
 }
@@ -57,6 +58,14 @@ pub(super) fn label(s: &str, note: bool) -> Option<(usize, &str)> {
     None
 }
 
+// A conclusion inside a note is not a second answer field.
+pub(super) fn note_answer(line: &str, has_answer: bool) -> Option<&str> {
+    let (0, answer) = label(line, false)? else { return None };
+    if has_answer && (line.starts_with("正确答案为") || line.starts_with("正确答案是")
+        || line == "正确答案") { return None; }
+    Some(answer)
+}
+
 pub(super) fn inline(s: &str) -> Option<(&str,&str,&str)> {
     for (pos, open) in s.match_indices(['（','(']) {
         let tail = &s[pos + open.len()..];
@@ -88,11 +97,12 @@ pub(super) fn parse(mut d: Draft, mut problem: &str) -> Entry {
     if let Some((pos, note)) = label(text, true) {
         text = &text[..pos];
         explanation = note.trim();
+        let has_answer = label(text, false).is_some();
         for (i,_) in explanation.match_indices('\n') {
             let next = &explanation[i+1..];
             if next.starts_with(['【','[','答','正','参','标','试']) {
                 let line = next.lines().next().unwrap_or("");
-                if let Some((0,answer)) = label(line, false) {
+                if let Some(answer) = note_answer(line, has_answer) {
                     let offset = line.len() - answer.len();
                     from_note = next[offset..].trim();
                     explanation = explanation[..i].trim();

@@ -27,7 +27,7 @@ function verifyFrontend(desktop) {
   const parts = readdirSync(assets).filter(f => /\.(js|css)$/.test(f))
     .map(f => readFileSync(assets + '/' + f))
   const web = parts.join('\n')
-  for (const token of ['window_scale', 'save_template', '.stepper']) {
+  for (const token of ['window_scale', '.stepper']) {
     assert.equal(web.includes(token), desktop, '前端平台不匹配: ' + token)
   }
   assert.equal(web.includes('safe-area-inset-top'), !desktop, '手机样式不匹配')
@@ -57,7 +57,6 @@ for (const target of local ? ['windows','android'] : [mode]) {
     const exe = Buffer.from(zip['bubei-angui.exe'])
     Object.assign(bytes, { EXE:exe.length }, readPeSectionSizes(exe))
     assert(exe.includes('window_scale') && !exe.includes('PickerPlugin'), '桌面命令或插件异常')
-    assert(exe.includes(readFileSync('src-tauri/template.xlsx')), '缺少题库模板')
     const setup = artifact(config.productName + '_' + version + '_x64-setup.exe', 'Setup')
     assert.equal(setup.toString('ascii', 0, 2), 'MZ', '安装程序格式错误')
   } else {
@@ -80,7 +79,7 @@ for (const target of local ? ['windows','android'] : [mode]) {
     const name = 'lib/arm64-v8a/libbubei_angui_lib.so'
     const lib = Buffer.from(apk[name])
     bytes.SO = lib.length
-    assert(!lib.includes('window_scale') && !lib.includes('save_template'), 'APK 包含桌面命令')
+    assert(!lib.includes('window_scale'), 'APK 包含桌面命令')
     const compressedName = config.productName + '-' + version + '-android-arm64-compressed.apk'
     if (process.env.BUBEI_COMPARE_APK === '1' || local && existsSync(dir+'/'+compressedName)) {
       const compressed = unzipSync(artifact(compressedName, 'APK压缩'), {

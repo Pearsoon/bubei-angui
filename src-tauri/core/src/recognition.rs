@@ -17,6 +17,8 @@ pub struct Draft {
     pub source: String,
     pub kind: String,
     pub stem: String,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
     pub choices: Vec<String>,
     pub answer: String,
     pub explanation: String,
@@ -159,6 +161,19 @@ pub(crate) fn profile_at(rows: &[Vec<String>], at: Option<i32>) -> Header {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn annotated_word_answers_and_numbered_notes() {
+        let rows = recognize_text("1.【单选·精选】甲？\nA.甲\nB.乙\n【答案】B（乙）\n【解析】原因：\n1. 一\n2. 二\n2.【判断·精选】乙\n【答案】正确").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].key, rows[1].key), (Some(1), Some(0)));
+        assert_eq!(rows[0].draft.explanation, "原因：\n1. 一\n2. 二");
+        assert_eq!(rows[1].draft.stem, "乙");
+        let notes = recognize_text("1.【判断】甲\n【答案】正确\n【解析】说明\n正确答案为：错误。").unwrap();
+        assert_eq!(notes[0].key, Some(0));
+        assert!(notes[0].draft.explanation.ends_with("错误。"));
+        assert!(recognize_text("1.甲？\nA.甲\nB.乙\n【答案】B（甲）").unwrap()[0].key.is_none());
+    }
 
     #[test]
     fn mixed_line_endings_preserve_rows_and_answers() {

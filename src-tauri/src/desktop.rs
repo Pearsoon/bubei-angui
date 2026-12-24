@@ -1,28 +1,3 @@
-use tauri::Manager;
-
-#[tauri::command]
-pub fn save_template(app: tauri::AppHandle) -> Result<String, String> {
-    use std::io::{ErrorKind, Write};
-    let dir = app.path().download_dir().map_err(|_| "无法定位下载目录")?;
-    for i in 0..1000 {
-        let suffix = if i == 0 { String::new() } else { format!(" ({i})") };
-        let path = dir.join(format!("不背安规-题库模板{suffix}.xlsx"));
-        match std::fs::File::create_new(&path) {
-            Ok(mut file) => {
-                if file.write_all(include_bytes!("../template.xlsx")).is_err() {
-                    drop(file);
-                    let _ = std::fs::remove_file(&path);
-                    return Err("模板写入失败".into());
-                }
-                return Ok(path.display().to_string());
-            }
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
-            Err(_) => break,
-        }
-    }
-    Err("无法保存到下载目录，请检查写入权限".into())
-}
-
 fn resize(window: &tauri::WebviewWindow, percent: u32, initial: bool) -> tauri::Result<u32> {
     let mut scale = percent.clamp(75, 150);
     let monitor = window.current_monitor()?;

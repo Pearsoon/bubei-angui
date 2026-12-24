@@ -35,6 +35,7 @@ button:disabled { cursor: default; opacity: .42 }
 a:focus-visible,button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
 a:active,button:enabled:active { filter:brightness(.92) }
 img { display: block; user-select: none }
+.question-image { max-width:100%; height:auto; margin:.6rem auto 1rem }
 svg { width: 1.4rem; height: 1.4rem; flex: none; stroke-width: 2 }
 small { color: var(--muted); font-size: .8125rem; font-weight: 400 }
 h1 { font-size: 1.375rem; line-height: 1.4 }

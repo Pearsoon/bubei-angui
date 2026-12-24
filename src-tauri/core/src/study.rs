@@ -7,6 +7,7 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
     let migrations = [
         include_str!("init.sql"), include_str!("v2.sql"), include_str!("v3.sql"),
         include_str!("v4.sql"), include_str!("v5.sql"), include_str!("v6.sql"),
+        include_str!("v7.sql"),
     ];
     let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, usize>(0))?;
     for sql in migrations.get(version..).ok_or(InvalidQuery)? {
@@ -24,6 +25,8 @@ pub struct Card {
     // Answering updates the displayed card in place. Only open/jump need the text.
     #[serde(skip_serializing_if = "Option::is_none")]
     stem: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     choices: Option<String>,
     favorite: bool,
@@ -132,7 +135,7 @@ fn current(db: &Connection, bank: i64, mode: &str, include_text: bool) -> Result
                 CASE WHEN r.choice IS NOT NULL THEN q.answer END,
                 CASE WHEN r.choice IS NOT NULL THEN q.explanation END,
                 CASE WHEN s.answered=s.total THEN s.correct END,
-                q.kind,s.answered
+                q.kind,s.answered,CASE WHEN ?3 THEN q.image END
          FROM rounds r JOIN questions q ON q.id=r.question
          JOIN round_progress s ON s.bank=r.bank AND s.mode=r.mode
          WHERE r.mode=?1 AND r.bank=?2 AND r.active=1",
@@ -152,6 +155,7 @@ fn current(db: &Connection, bank: i64, mode: &str, include_text: bool) -> Result
                 correct: r.get(9)?,
                 kind: r.get(10)?,
                 answered: r.get(11)?,
+                image: r.get(12)?,
                 pending: None,
             })
         },

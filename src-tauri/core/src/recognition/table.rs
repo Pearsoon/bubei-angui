@@ -45,7 +45,7 @@ pub fn recognize_table(name: &str, rows: &[Vec<String>], header: i32, columns: &
         out.push(parse(Draft {
             source: format!("{name} · 第 {} 行", i+1),
             stem: cell(stem).into(), kind: cell(kind).into(), answer: cell(answer).into(),
-            explanation: cell(note).into(), choices,
+            explanation: cell(note).into(), choices, image: None,
         }, problem));
     }
     if out.is_empty() { return Err("没有找到题目，请检查起始行和所选列"); }

@@ -37,6 +37,7 @@ export interface Card {
   total: number
   kind: Kind
   stem: string
+  image?: string
   choices: string
   favorite: boolean
   choice: number | null
