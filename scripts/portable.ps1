@@ -13,6 +13,8 @@ if (Test-Path -LiteralPath $loader) {
 }
 $flag = Join-Path $dest 'portable.flag'
 if (!(Test-Path -LiteralPath $flag)) { New-Item -ItemType File -Path $flag | Out-Null }
+$marker = Get-Item -LiteralPath $flag -Force
+$marker.Attributes = $marker.Attributes -bor [IO.FileAttributes]::Hidden
 # Never include the portable user's data folder in a distribution archive.
 $inputs = $files | ForEach-Object { Join-Path $dest $_ }
 $zip = Join-Path $release 'bubei-angui-windows-x64.zip'
@@ -28,7 +30,15 @@ if ($sevenZip) {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp }
     }
 } else {
-    Compress-Archive -LiteralPath $inputs -DestinationPath $zip -Force
+    # Compress-Archive skips hidden files.
+    Compress-Archive -LiteralPath ($inputs -ne $flag) -DestinationPath $zip -Force
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::Open($zip, 'Update')
+    try {
+        $archive.CreateEntry($marker.Name).ExternalAttributes = [int]$marker.Attributes
+    } finally {
+        $archive.Dispose()
+    }
 }
 $installer = Get-ChildItem (Join-Path $src 'bundle\nsis') -Filter '*-setup.exe' -File
 if (!$installer) { throw 'NSIS installer missing' }
