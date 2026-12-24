@@ -6,7 +6,7 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
     let tx = db.transaction()?;
     let migrations = [
         include_str!("init.sql"), include_str!("v2.sql"), include_str!("v3.sql"),
-        include_str!("v4.sql"), include_str!("v5.sql"),
+        include_str!("v4.sql"), include_str!("v5.sql"), include_str!("v6.sql"),
     ];
     let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, usize>(0))?;
     for sql in migrations.get(version..).ok_or(InvalidQuery)? {

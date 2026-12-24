@@ -7,7 +7,7 @@ import {
   ArrowRight, Bookmark, ChevronDown, ChevronRight, CircleX, HardDrive,
   ListOrdered, Minus, Plus, Settings, ShieldCheck, Shuffle, Trash2, FileUp, Check,
 } from '@lucide/vue'
-import { autoNext, autoNextDelay, error, maxDelay, resize, saveSettings, scale, toggleAutoNext } from './appState'
+import { autoNext, autoNextDelay, error, maxDelay, resize, saveSettings, scale, shuffleChoices, toggleAutoNext } from './appState'
 import { banks, loadBanks, selectBank, removeBank, type Summary } from './banks'
 import AppDialog from './AppDialog.vue'
 import StudyStats from './StudyStats.vue'
@@ -180,6 +180,9 @@ onUnmounted(() => {
         <button class="settings-button" aria-label="设置" aria-haspopup="dialog" @click="settingsOpen = true"><Settings/></button>
       </header>
       <AppDialog v-if="settingsOpen" class="settings" heading="练习设置" dismiss-on-backdrop @close="settingsOpen = false">
+        <button class="row" role="switch" :aria-checked="shuffleChoices" @click="shuffleChoices = !shuffleChoices; saveSettings()">
+          选项乱序<span aria-hidden="true"></span>
+        </button>
         <button class="row" role="switch" :aria-checked="autoNext" @click="toggleAutoNext">
           答对后自动下一题<span aria-hidden="true"></span>
         </button>

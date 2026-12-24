@@ -4,9 +4,10 @@ import { ref } from 'vue'
 export const error = ref('')
 export const scale = ref<number | null>(null)
 export const autoNext = ref(false)
+export const shuffleChoices = ref(false)
 export const maxDelay = 3
 export const autoNextDelay = ref(0.8)
-type Preferences = [autoNext: boolean, delayTenths: number, scale: number]
+type Preferences = [autoNext: boolean, delayTenths: number, scale: number, shuffleChoices: boolean]
 let savedScale = 100
 let settingsLoaded = false
 let savingSettings = false
@@ -21,14 +22,16 @@ function legacySettings(): Preferences {
       localStorage.getItem('autoNext') === 'true',
       Number.isFinite(delaySeconds) && delaySeconds >= 0 ? Math.round(Math.min(delaySeconds, maxDelay) * 10) : 8,
       Number.isSafeInteger(percent) && percent > 0 ? Math.min(150, percent) : 100,
+      false,
     ]
-  } catch { return [false, 8, 100] }
+  } catch { return [false, 8, 100, false] }
 }
 export async function initSettings() {
   if (!isTauri()) return
   try {
     const stored = await invoke<Preferences | null>('preferences', { value: null })
-    const [autoNextEnabled, delayTenths, scalePercent] = stored ?? legacySettings()
+    const [autoNextEnabled, delayTenths, scalePercent, shuffle] = stored ?? legacySettings()
+    shuffleChoices.value = shuffle
     autoNext.value = autoNextEnabled
     autoNextDelay.value = delayTenths / 10
     savedScale = scalePercent
@@ -38,7 +41,7 @@ export async function initSettings() {
 }
 export async function saveSettings() {
   if (!settingsLoaded) return
-  pendingSettings = [autoNext.value, Math.round(autoNextDelay.value * 10), savedScale]
+  pendingSettings = [autoNext.value, Math.round(autoNextDelay.value * 10), savedScale, shuffleChoices.value]
   if (savingSettings) return
   savingSettings = true
   while (pendingSettings) {

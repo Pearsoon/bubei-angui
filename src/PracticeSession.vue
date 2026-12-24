@@ -6,8 +6,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { ArrowRight, Bookmark, Check, ChevronLeft, LayoutGrid, X } from '@lucide/vue'
 import AnswerSheet from './AnswerSheet.vue'
 import StudyStats from './StudyStats.vue'
-import { answerLetters, includesChoice, labels } from './question'
-import { autoNext, autoNextDelay, error } from './appState'
+import { answerLetters, choiceOrder, includesChoice, labels } from './question'
+import { autoNext, autoNextDelay, error, shuffleChoices } from './appState'
 import { kindProgress, modes, type Action, type Card, type Mode } from './study'
 
 const bank = Number(useRoute().params.bank)
@@ -18,6 +18,16 @@ const busy = ref(false)
 const message = ref('')
 const choicesJson = computed(() => card.value?.choices)
 const choices = computed<string[]>(() => choicesJson.value ? JSON.parse(choicesJson.value) : [])
+const orders = new Map<number, number[]>()
+const order = computed(() => {
+  const current = card.value
+  if (!current || !shuffleChoices.value || current.kind === '判断题') return choiceOrder(choices.value.length, false)
+  const cached = orders.get(current.id)
+  if (cached) return cached
+  const shuffled = choiceOrder(choices.value.length, true)
+  orders.set(current.id, shuffled)
+  return shuffled
+})
 const isMultiChoice = computed(()=>card.value?.kind === '多选题')
 const selectionMask = ref(0)
 const draftSelections = new Map<number, number>()
@@ -167,22 +177,22 @@ onMounted(() => {
     </div>
     <main ref="questionPanel" class="question">
       <h1>{{card.stem}}</h1>
-      <button v-for="(choice,index) in choices" :key="card.id + ':' + index" class="option"
+      <button v-for="(index,position) in order" :key="card.id + ':' + index" class="option"
         :disabled="card.choice !== null" :aria-busy="busy"
         :aria-pressed="isMultiChoice ? contains(card.choice ?? selectionMask,index) : undefined"
         :class="{picked:isMultiChoice && card.choice === null && contains(selectionMask,index), correct:contains(card.answer,index),
           incorrect:contains(card.choice,index) && !contains(card.answer,index)}"
         @click="choose(index)">
-        <b>{{labels[index]}}</b><span>{{choice}}</span>
+        <b>{{labels[position]}}</b><span>{{choices[index]}}</span>
         <Check v-if="contains(card.answer,index)"/><X v-else-if="contains(card.choice,index)"/>
       </button>
       <aside v-if="card.answer !== null" aria-live="polite">
         <div class="result">
           <img :src="card.answer === card.choice ? '/correct.svg' : '/think.svg'" alt="">
           <b v-if="card.answer === card.choice">回答正确</b>
-          <b v-else>正确答案：{{answerLetters(card.kind,card.answer)}}</b>
+          <b v-else>正确答案：{{answerLetters(card.kind,card.answer,order)}}</b>
         </div>
-        <p v-if="isMultiChoice && card.choice !== null && card.choice !== card.answer">你的选择：{{answerLetters(card.kind,card.choice)}}</p>
+        <p v-if="isMultiChoice && card.choice !== null && card.choice !== card.answer">你的选择：{{answerLetters(card.kind,card.choice,order)}}</p>
         <p>{{card.explanation}}</p>
       </aside>
     </main>

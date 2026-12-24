@@ -46,19 +46,21 @@ test('快速调整设置只排队最后一次保存', async t => {
   globalThis.isTauri=true
   t.after(()=>{delete globalThis.isTauri})
   globalThis.window={__TAURI_INTERNALS__:{invoke:(_, {value})=>{
-    if (!value) return Promise.resolve([false,8,100])
+    if (!value) return Promise.resolve([false,8,100,true])
     writes.push(value)
     return new Promise(resolve=>{done=resolve})
   }}}
   await settings.initSettings()
+  assert.equal(settings.shuffleChoices.value,true)
   const saving=settings.saveSettings()
   settings.toggleAutoNext()
+  settings.shuffleChoices.value=false
   settings.autoNextDelay.value=0
   await settings.saveSettings()
-  assert.deepEqual(writes,[[false,8,100]])
+  assert.deepEqual(writes,[[false,8,100,true]])
   done()
   await new Promise(resolve=>setImmediate(resolve))
-  assert.deepEqual(writes[1],[true,0,100])
+  assert.deepEqual(writes[1],[true,0,100,false])
   done()
   await saving
 })

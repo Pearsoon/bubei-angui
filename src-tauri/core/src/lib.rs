@@ -18,7 +18,7 @@ pub struct Store {
     conn: Connection,
     sheet: Option<study::Sheet>,
 }
-pub type Preferences = (bool, u32, u32); // auto next, tenths of a second, zoom percent
+pub type Preferences = (bool, u32, u32, bool); // auto next, delay tenths, zoom percent, shuffle choices
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -28,17 +28,17 @@ impl Store {
     }
 
     pub fn preferences(&self, value: Option<Preferences>) -> Result<Option<Preferences>> {
-        if let Some((auto_next, delay, scale)) = value {
+        if let Some((auto_next, delay, scale, shuffle_choices)) = value {
             self.conn.execute(
-                "INSERT OR REPLACE INTO preferences VALUES(1,?1,?2,?3)",
-                params![auto_next, delay, scale],
+                "INSERT OR REPLACE INTO preferences VALUES(1,?1,?2,?3,?4)",
+                params![auto_next, delay, scale, shuffle_choices],
             )?;
             return Ok(value);
         }
         self.conn.query_row(
-            "SELECT auto_next,delay_tenths,scale FROM preferences WHERE singleton=1",
+            "SELECT auto_next,delay_tenths,scale,shuffle_choices FROM preferences WHERE singleton=1",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         ).optional()
     }
 
@@ -83,9 +83,9 @@ impl Store {
 fn invalid_settings_preserve_previous_values() -> Result<()> {
     let db = Store::open(":memory:")?;
     assert_eq!(db.preferences(None)?, None);
-    db.preferences(Some((true, 0, 85)))?;
-    assert!(db.preferences(Some((false, 31, 85))).is_err());
-    assert_eq!(db.preferences(None)?, Some((true, 0, 85)));
+    db.preferences(Some((true, 0, 85, true)))?;
+    assert!(db.preferences(Some((false, 31, 85, false))).is_err());
+    assert_eq!(db.preferences(None)?, Some((true, 0, 85, true)));
     Ok(())
 }
 
