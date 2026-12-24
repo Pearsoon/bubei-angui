@@ -3,12 +3,18 @@ use super::{answer::{check, kind_of}, markers::{markers, split}, norm, Draft, En
 const TYPES: [&str; 11] = ["单项选择题","多项选择题","单选题","多选题","判断题","是非题","单项选择","多项选择","单选","多选","判断"];
 
 pub(super) fn typed(line: &str) -> Option<(&str, &str)> {
-    let value = line.strip_prefix(['【','[','(','（']).unwrap_or(line);
-    TYPES.iter().find_map(|&name| {
-        let tail = value.strip_prefix(name)?;
-        let rest = tail.strip_prefix("·精选】").or_else(|| tail.strip_prefix(['】',']',')','）',':','：']))?;
-        Some((name, rest.trim_start()))
-    })
+    let mut chars = line.chars();
+    let close = match chars.next()? {
+        '【' => '】', '[' => ']', '(' => ')', '（' => '）',
+        _ => {
+            let (name, rest) = line.split_once([':', '：'])?;
+            return TYPES.contains(&name.trim()).then_some((name.trim(), rest.trim_start()));
+        }
+    };
+    let (tag, rest) = chars.as_str().split_once(close)?;
+    if tag.contains('\n') { return None; }
+    let name = tag.trim().split(['·', '|', '，', ',', '、', '/', ' ']).next()?;
+    TYPES.contains(&name).then_some((name, rest.trim_start()))
 }
 
 pub(super) fn heading(line: &str) -> Option<&'static str> {
@@ -26,6 +32,10 @@ pub(super) fn heading(line: &str) -> Option<&'static str> {
 
 // Byte ranges always refer to the original string, never a normalized copy.
 pub(super) fn label(s: &str, note: bool) -> Option<(usize, &str)> {
+    find_label(s, note, false)
+}
+
+fn find_label(s: &str, note: bool, explicit: bool) -> Option<(usize, &str)> {
     let names: &[&str] = if note { &["答案解析","试题解析","解析","解答","解释","分析"] }
         else { &["正确答案","参考答案","标准答案","试题答案","答案","答"] };
     for (i, c) in s.char_indices() {
@@ -42,6 +52,8 @@ pub(super) fn label(s: &str, note: bool) -> Option<(usize, &str)> {
             }
         } else if let Some(after) = tail.strip_prefix([':', '：']) {
             return Some((i, after.trim_start()));
+        } else if explicit {
+            continue;
         } else if !note && rest.starts_with(['为','是']) {
             let after = rest[3..].trim_start();
             if let Some(value) = after.strip_prefix([':', '：']) {
@@ -60,9 +72,7 @@ pub(super) fn label(s: &str, note: bool) -> Option<(usize, &str)> {
 
 // A conclusion inside a note is not a second answer field.
 pub(super) fn note_answer(line: &str, has_answer: bool) -> Option<&str> {
-    let (0, answer) = label(line, false)? else { return None };
-    if has_answer && (line.starts_with("正确答案为") || line.starts_with("正确答案是")
-        || line == "正确答案") { return None; }
+    let (0, answer) = find_label(line, false, has_answer)? else { return None };
     Some(answer)
 }
 

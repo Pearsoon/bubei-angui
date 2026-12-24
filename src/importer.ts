@@ -108,8 +108,7 @@ function word(files:Map<string,Uint8Array>) {
         if (el.localName==='drawing' || el.localName==='pict') s+=picture(el)
       }
     }
-    // Some exports contain literal formatting tags inside Word text runs.
-    return prefix(p,s.replace(/<\/?(?:p|span|br)\b[^>]*>/gi,' ').trim())
+    return prefix(p,s.trim())
   }
   const paragraphs:string[]=[], tables:string[][][]=[]
   let lines:string[]=[]

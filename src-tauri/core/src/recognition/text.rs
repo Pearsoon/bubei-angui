@@ -1,4 +1,4 @@
-use super::{block::{heading, inline, label, parse, typed}, markers::markers, width, Draft, Entry, Limit, MAX, TOO_MANY};
+use super::{block::{heading, inline, label, note_answer, parse, typed}, markers::markers, width, Draft, Entry, Limit, MAX, TOO_MANY};
 use std::collections::BTreeMap;
 
 fn digits(s: &str) -> Option<(u32, &str)> {
@@ -93,6 +93,7 @@ struct Block<'a> {
     embedded: bool,
     note: bool,
     awaiting: bool,
+    list_item: Option<u32>,
 }
 
 impl Block<'_> {
@@ -163,14 +164,20 @@ pub fn recognize_text(content: &str) -> Limit<Vec<Entry>> {
             continue;
         }
         let num = number(line);
-        // Numbered lists inside an explanation are not new questions.
-        if b.note && b.answered && no_keys && typed(b.parts[0]).is_some()
-            && num.is_some_and(|(_, rest)| typed(rest).is_none())
-            && !line.contains(['？','?']) && inline(line).is_none() && markers(line).is_empty()
-            && !lines[i+1..].iter().take_while(|s| number(s).is_none() && heading(s).is_none())
-                .any(|s| super::block::note_answer(s, true).is_some() || !markers(s).is_empty()) {
-            b.parts.push(line);
-            continue;
+        if let Some((id, rest)) = num {
+            // Require a numbered sequence; a lone incomplete question still needs review.
+            if b.note && b.answered && no_keys && typed(rest).is_none()
+                && !rest.contains(['？','?']) && inline(rest).is_none() && markers(rest).is_empty() {
+                let mut next = lines[i+1..].iter().copied().filter(|s| !s.is_empty()).peekable();
+                let sequence = b.list_item.is_some_and(|prev| id == prev + 1)
+                    || next.peek().and_then(|s| number(s)).is_some_and(|(n, _)| n == id + 1);
+                if sequence && !next.take_while(|s| number(s).is_none() && heading(s).is_none())
+                    .any(|s| note_answer(s, true).is_some() || !markers(s).is_empty()) {
+                    b.list_item = Some(id);
+                    b.parts.push(line);
+                    continue;
+                }
+            }
         }
         if num.is_some() || !b.parts.is_empty() && b.starts_next(line, lines.get(i+1).copied().unwrap_or(""), blank) {
             flush(std::mem::take(&mut b), kind)?;

@@ -163,16 +163,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn annotated_word_answers_and_numbered_notes() {
-        let rows = recognize_text("1.【单选·精选】甲？\nA.甲\nB.乙\n【答案】B（乙）\n【解析】原因：\n1. 一\n2. 二\n2.【判断·精选】乙\n【答案】正确").unwrap();
+    fn annotated_answers_and_numbered_notes() {
+        let rows = recognize_text("1.甲？\nA.甲\nB.乙\n【答案】B（乙）\n【解析】原因：\n1. 一\n2. 二\n2.乙\n【答案】正确").unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].key, rows[1].key), (Some(1), Some(0)));
         assert_eq!(rows[0].draft.explanation, "原因：\n1. 一\n2. 二");
         assert_eq!(rows[1].draft.stem, "乙");
-        let notes = recognize_text("1.【判断】甲\n【答案】正确\n【解析】说明\n正确答案为：错误。").unwrap();
+        let notes = recognize_text("1.【判断】甲\n【答案】正确\n【解析】说明\n参考答案是：错误。\n2.乙\n答案：对\n解析：说明\n标准答案：错").unwrap();
         assert_eq!(notes[0].key, Some(0));
         assert!(notes[0].draft.explanation.ends_with("错误。"));
+        assert!(notes[1].key.is_none());
         assert!(recognize_text("1.甲？\nA.甲\nB.乙\n【答案】B（甲）").unwrap()[0].key.is_none());
+    }
+
+    #[test]
+    fn question_tags_and_incomplete_questions() {
+        for tag in ["[多选题|基础]", "（多选，2分）", "【多项选择·复习】", "多选题："] {
+            let rows = recognize_text(&format!("1. {tag}偶数？\nA. 2\nB. 3\nC. 4\n答案：AC\n解析：能被2整除\n2. 缺少答案")).unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].draft.stem, "偶数？");
+            assert_eq!(rows[0].key, Some(5));
+            assert!(rows[1].key.is_none());
+        }
     }
 
     #[test]

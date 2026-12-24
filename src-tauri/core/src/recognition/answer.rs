@@ -63,7 +63,7 @@ fn resolve(original: &str, kind: &str, choices: &[String]) -> Result<(i64, usize
             return Ok((1 << i, 1));
         }
     }
-    // Exported keys such as B（工会） carry both a letter and its option text.
+    // Verify the option text when a key contains both a letter and a description.
     if let Some((letter, detail)) = original.split_once(['（','(']) {
         if let (Some(c), Some(text)) = (letter.trim().chars().next(), detail.strip_suffix(['）',')'])) {
             let c = super::width(c).to_ascii_uppercase();
