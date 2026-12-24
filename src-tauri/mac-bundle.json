@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "targets": ["app", "dmg"],
+    "icon": ["target/mac-icons/icon.icns", "icons/32x32.png"],
+    "macOS": { "signingIdentity": "-" }
+  }
+}

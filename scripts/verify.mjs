@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, statSync, readFileSync, readdirSync } from 'node:fs'
 import { unzipSync } from 'fflate'
 import { gzipSync } from 'node:zlib'
@@ -31,7 +32,7 @@ function latestReleaseDir() {
 }
 const dir = input || (local ? latestReleaseDir() : 'release')
 if (local) console.log('本地成品：'+dir)
-assert(['windows', 'android', 'local'].includes(mode), '指定 windows 或 android')
+assert(['windows', 'android', 'macos', 'local'].includes(mode), '指定 windows、android 或 macos')
 
 // fflate entries may be subarrays, so retain both the offset and length.
 function asBuffer(bytes) {
@@ -54,7 +55,7 @@ function verifyFrontend(desktop) {
 
 const files = {}
 for (const target of local ? ['windows','android'] : [mode]) {
-  const desktop = target === 'windows'
+  const desktop = target !== 'android'
   const bytes = {}
   let androidManifest
   function artifact(name, key) {
@@ -66,7 +67,18 @@ for (const target of local ? ['windows','android'] : [mode]) {
     return data
   }
 
-  if (desktop) {
+  if (target === 'macos') {
+    const bundle = 'src-tauri/target/universal-apple-darwin/release/bundle'
+    const app = bundle + '/macos/' + config.productName + '.app'
+    const executable = execFileSync('plutil', ['-extract', 'CFBundleExecutable', 'raw', app + '/Contents/Info.plist'], { encoding:'utf8' }).trim()
+    execFileSync('lipo', [app + '/Contents/MacOS/' + executable, '-verify_arch', 'arm64', 'x86_64'])
+    execFileSync('codesign', ['--verify', '--deep', '--strict', app])
+    const images = readdirSync(bundle + '/dmg').filter(name => name.endsWith('.dmg'))
+    assert.equal(images.length, 1, '应生成一个通用 DMG')
+    files.installer = bundle + '/dmg/' + images[0]
+    execFileSync('hdiutil', ['verify', files.installer])
+    bytes.DMG = statSync(files.installer).size
+  } else if (desktop) {
     const zip = unzipSync(artifact(zipName, 'ZIP'))
     const allowed = ['bubei-angui.exe', 'data/', 'WebView2Loader.dll']
     assert(Object.keys(zip).every(name => allowed.includes(name)), '便携包包含额外文件')

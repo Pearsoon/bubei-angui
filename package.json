@@ -12,6 +12,7 @@
     "tauri": "tauri",
     "desktop": "tauri dev",
     "win": "tauri build && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/portable.ps1",
+    "mac": "tauri icon src-tauri/icons/icon.png -o src-tauri/target/mac-icons && tauri build --target universal-apple-darwin --config src-tauri/mac-bundle.json",
     "apk": "node scripts/android.mjs"
   },
   "dependencies": {

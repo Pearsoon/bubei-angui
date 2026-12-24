@@ -20,6 +20,7 @@ const card = shallowRef<Card | null>(null)
 // Reading leaves the practice cursor on the original question.
 const practiceId = ref<number>()
 const reading = computed(() => practiceId.value !== undefined)
+const title = computed(() => reading.value ? readingTitle : practiceTitle)
 const modeMenu = ref(false)
 const finalStats = shallowRef<Pick<Card, 'total' | 'correct'>>()
 const busy = ref(false)
@@ -190,7 +191,7 @@ onMounted(() => {
     <button aria-label="返回" @click="goBack($router)"><ChevronLeft /></button>
     <button v-if="card && !finalStats" class="study-title" aria-haspopup="dialog" :aria-expanded="modeMenu"
       :aria-disabled="busy" @click="openModeMenu">
-      {{reading ? readingTitle : practiceTitle}}<ChevronDown/>
+      {{title}}<ChevronDown/>
     </button>
     <template v-else>{{practiceTitle}}</template>
     <button v-if="card && !finalStats" :class="{saved:card.favorite}" :aria-disabled="busy || !!favoriteWrite" :aria-pressed="card.favorite"
@@ -199,6 +200,7 @@ onMounted(() => {
   </header>
   <template v-if="card && progress && !finalStats">
     <AppDialog v-if="modeMenu" class="mode-menu" heading="切换模式" dropdown dismiss-on-backdrop @close="modeMenu = false">
+      <button class="study-title" aria-current="true" @click="modeMenu = false">{{title}}<ChevronDown/></button>
       <button @click="switchMode">{{reading ? practiceTitle : readingTitle}}</button>
     </AppDialog>
     <div class="question-status">
