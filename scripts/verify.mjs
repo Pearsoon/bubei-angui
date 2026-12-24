@@ -60,12 +60,14 @@ for (const target of local ? ['windows','android'] : [mode]) {
     const setup = artifact(config.productName + '_' + version + '_x64-setup.exe', 'Setup')
     assert.equal(setup.toString('ascii', 0, 2), 'MZ', '安装程序格式错误')
   } else {
+    const library = 'lib/arm64-v8a/libbubei_angui_lib.so'
     const apk = unzipSync(artifact(config.productName + '-' + version + '-android-arm64.apk', 'APK'), {
       filter({name,size}) {
         const key = name.endsWith('.so') ? 'SO包内' : name.endsWith('.dex') ? 'DEX' :
           name === 'resources.arsc' ? 'ARSC' : name.startsWith('res/') ? 'res' : null
         if (key) bytes[key] = (bytes[key] || 0) + size
-        return true
+        if (name.startsWith('lib/')) assert(name.startsWith('lib/arm64-v8a/'), '包含非 ARM64 原生库')
+        return name === 'AndroidManifest.xml' || name === library || name.endsWith('.dex')
       }
     })
     androidManifest = readAndroidManifest(apk['AndroidManifest.xml'])
@@ -73,31 +75,10 @@ for (const target of local ? ['windows','android'] : [mode]) {
       assert.equal(androidManifest.app.allowBackup, false, '正式版必须显式关闭系统备份')
       assert(androidManifest.app.dataExtractionRules, '缺少 Android 12+ 数据提取规则')
     }
-    const names = Object.keys(apk)
-    assert(names.filter(n => n.startsWith('lib/')).every(n => n.startsWith('lib/arm64-v8a/')), '包含非 ARM64 原生库')
-    assert(names.some(n => n.endsWith('.dex') && Buffer.from(apk[n]).includes('Lapp/bubei/angui/PickerPlugin;')), '缺少安卓选择器')
-    const name = 'lib/arm64-v8a/libbubei_angui_lib.so'
-    const lib = Buffer.from(apk[name])
+    assert(Object.keys(apk).some(n => n.endsWith('.dex') && Buffer.from(apk[n]).includes('Lapp/bubei/angui/PickerPlugin;')), '缺少安卓选择器')
+    const lib = Buffer.from(apk[library])
     bytes.SO = lib.length
     assert(!lib.includes('window_scale'), 'APK 包含桌面命令')
-    const compressedName = config.productName + '-' + version + '-android-arm64-compressed.apk'
-    if (process.env.BUBEI_COMPARE_APK === '1' || local && existsSync(dir+'/'+compressedName)) {
-      const compressed = unzipSync(artifact(compressedName, 'APK压缩'), {
-        filter(entry) {
-          if (entry.name === name) bytes['SO压缩'] = entry.size
-          return true
-        }
-      })
-      const compressedManifest = readAndroidManifest(compressed['AndroidManifest.xml'])
-      assert.deepEqual(compressedManifest.permissions, androidManifest.permissions)
-      assert.equal(androidManifest.app.extractNativeLibs, false)
-      assert.notEqual(compressedManifest.app.extractNativeLibs, false)
-      assert.deepEqual(compressedManifest.app, {...androidManifest.app,extractNativeLibs:compressedManifest.app.extractNativeLibs})
-      assert(bytes['SO压缩'] < bytes.SO && lib.equals(compressed[name]), '原生库未压缩或两次编译结果不一致')
-      assert.deepEqual(Object.keys(compressed).sort(), names.sort())
-      for (const entry of names.filter(n=>n.endsWith('.dex')))
-        assert(Buffer.from(apk[entry]).equals(compressed[entry]), 'DEX 不一致')
-    }
   }
   if (!local) Object.assign(bytes,verifyFrontend(desktop))
   checkPackage(bytes,androidManifest)

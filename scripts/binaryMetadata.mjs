@@ -48,7 +48,7 @@ export function readAndroidManifest(bytes) {
       const attribute = chunk + 16 + readU16(chunk + 24) + i * readU16(chunk + 26)
       const key = strings[readU32(attribute + 4)], value = readU32(attribute + 16)
       if (tag === 'application') {
-        if (['allowBackup', 'extractNativeLibs', 'usesCleartextTraffic'].includes(key))
+        if (['allowBackup', 'usesCleartextTraffic'].includes(key))
           app[key] = buffer[attribute + 15] === 18 ? Boolean(value) : '资源引用'
         if (['dataExtractionRules', 'fullBackupContent'].includes(key)) app[key] = '已声明'
       } else if (key === 'name') {

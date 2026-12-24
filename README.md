@@ -40,6 +40,7 @@ Vue 3 + TypeScript 界面在 `src/`，Tauri 命令在 `src-tauri/src/`，Rust �
 | 预览 | `npm run dev` 或 `npm run dev:android` |
 | 前端测试与构建 | `npm test`、`npm run build` |
 | 核心测试 | `cargo test --manifest-path src-tauri/core/Cargo.toml --lib --locked` |
+| 性能基准（按需） | `cargo test --manifest-path src-tauri/core/Cargo.toml --lib --release --locked -- --ignored --nocapture` |
 | 原生调试与打包 | `npm run desktop`、`npm run win`、`npm run apk`，需对应平台工具链 |
 
 Android 打包只接受固定签名。本地使用 `~/.bubei-angui/release.p12` 和 `release.pass`，GitHub 使用 `ANDROID_KEYSTORE_BASE64` 和 `ANDROID_KEYSTORE_PASSWORD` 两个 Secrets。缺失或证书不符时停止构建。

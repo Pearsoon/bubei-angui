@@ -81,7 +81,6 @@ pub async fn recognize(
 ) -> DbReply {
     session.with(revision, move |s| {
         let entries = s.source.as_ref().ok_or(RETRY)?.recognize(sheet, row, &columns)?;
-        if entries.is_empty() { return Err("没有读到题目文字，扫描件请先转成文字"); }
         s.review = Review::new(entries);
         s.revision = s.revision.wrapping_add(1);
         s.page(Filter::All, 0)

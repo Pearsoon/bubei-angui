@@ -131,6 +131,8 @@ test('筛选后按原题索引修改，校验失败不切换预览版本',async(
     assert.deepEqual(args,{...current,edit:[33,draft]})
     return '缺少答案'
   }}}
-  await assert.rejects(changePage(current.revision,current.filter,current.page,[33,draft]),/缺少答案/)
+  const edited={...draft,image:'data:image/png;base64,AAAA'}
+  await assert.rejects(changePage(current.revision,current.filter,current.page,[33,edited]),/缺少答案/)
+  assert.ok(edited.image)
   assert.equal(current.revision,7)
 })

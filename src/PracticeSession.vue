@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { goBack } from './navigation'
 import { invoke } from '@tauri-apps/api/core'
@@ -8,7 +8,7 @@ import AnswerSheet from './AnswerSheet.vue'
 import StudyStats from './StudyStats.vue'
 import { answerLetters, choiceOrder, includesChoice, labels } from './question'
 import { autoNext, autoNextDelay, error, shuffleChoices } from './appState'
-import { kindProgress, modes, type Action, type Card, type Mode } from './study'
+import { kindProgress, recordAnswer, modes, type Action, type Card, type Group, type Mode } from './study'
 
 const bank = Number(useRoute().params.bank)
 const mode = useRoute().params.mode as Mode
@@ -29,16 +29,18 @@ const order = computed(() => {
   return shuffled
 })
 const isMultiChoice = computed(()=>card.value?.kind === '多选题')
-const selectionMask = ref(0)
-const draftSelections = new Map<number, number>()
+const draftSelections = reactive(new Map<number, number>())
+const selectionMask = computed(() => card.value ? draftSelections.get(card.value.id) ?? 0 : 0)
 const sheetStates = shallowRef<Uint8Array>()
-type KindFilter = { kind: Card['kind'], states: Uint8Array }
-const kindFilter = shallowRef<KindFilter | null>(null)
+const kindFilter = shallowRef<Group | null>(null)
 const progress = computed(() => {
   const currentCard = card.value
   if (!currentCard) return
   const scope = kindFilter.value
-  return scope ? kindProgress(scope.states, scope.kind, currentCard.position) : { ...currentCard, previous: currentCard.position - 1 }
+  return scope ? kindProgress(scope, currentCard.position) : {
+    position: currentCard.position, previous: currentCard.position - 1, total: currentCard.total,
+    correct: currentCard.correct, answered: currentCard.answered, pending: currentCard.pending,
+  }
 })
 const favoriteWrite = shallowRef<Promise<void>>()
 function toggleFavorite() {
@@ -57,7 +59,7 @@ const contains = (value:number|null,index:number) =>
   !!card.value && includesChoice(card.value.kind, value, index)
 function choose(index:number) {
   if (!card.value || busy.value || card.value.choice !== null) return
-  if (isMultiChoice.value) selectionMask.value ^= (1 << index)
+  if (isMultiChoice.value) draftSelections.set(card.value.id, selectionMask.value ^ (1 << index))
   else send({type:'answer',id:card.value.id,choice:index})
 }
 const questionPanel = ref<HTMLElement>()
@@ -88,14 +90,12 @@ async function openAnswerSheet() {
   } catch { error.value = '答题卡读取失败，请重试' }
   finally { busy.value = false }
 }
-function closeAnswerSheet(kind: Card['kind'] | '', position?: number) {
+function closeAnswerSheet(group: Group | undefined, position?: number) {
   if (!sheetStates.value || !card.value) return
-  const states = sheetStates.value
   sheetStates.value = undefined
-  const nextFilter = kind ? { kind, states } : null
-  if (kind && card.value.kind !== kind) position ??= kindProgress(states, kind, card.value.position).start
-  if (!position || position === card.value.position) kindFilter.value = nextFilter
-  else send({type:'jump', id:card.value.id, position}, nextFilter)
+  if (group && card.value.kind !== group.name) position ??= kindProgress(group, 1).pending ?? group.items[0]
+  if (!position || position === card.value.position) kindFilter.value = group ?? null
+  else send({type:'jump', id:card.value.id, position}, group ?? null)
 }
 function advance() {
   const currentCard = card.value
@@ -114,38 +114,33 @@ function send(action: Action, nextFilter = kindFilter.value) {
   if (busy.value) return
   pendingAction = perform(action, nextFilter)
 }
-async function perform(action: Action, nextFilter: KindFilter | null) {
+async function perform(action: Action, nextFilter: Group | null) {
   stopAutoNext()
   busy.value = true
   try {
     // SQLite only accepts a bookmark for the active question. Commit it before moving.
     if (favoriteWrite.value) await favoriteWrite.value
     const previous = card.value
-    const previousProgress = progress.value
     if (action.type === 'answer') {
       if (!previous || previous.id !== action.id) return
       const result = await invoke<Omit<Card, 'stem' | 'choices'>>('practice', { bank, mode, action })
-      if (kindFilter.value) kindFilter.value.states[previous.position - 1] |= result.answer === action.choice ? 1 : 2
+      if (nextFilter) recordAnswer(nextFilter, previous.position, result.answer === action.choice)
       card.value = { ...previous, ...result }
-    } else {
-      card.value = await invoke<Card | null>('practice', { bank, mode, action })
-    }
-    if (action.type === 'answer' && card.value) {
       draftSelections.delete(action.id)
       const pending = progress.value?.pending
       if (autoNext.value && !document.hidden && questionPanel.value && card.value.answer === action.choice &&
           pending && pending > card.value.position) {
         autoNextTimer = window.setTimeout(advance, autoNextDelay.value * 1000)
       }
+    } else {
+      const next = await invoke<Card | null>('practice', { bank, mode, action })
+      if (action.type === 'finish') finalStats.value = progress.value
+      card.value = next
+      if (action.type === 'jump' && next) {
+        kindFilter.value = nextFilter
+        if (questionPanel.value) questionPanel.value.scrollTop = 0
+      }
     }
-    if (action.type === 'jump' && card.value && previous) {
-      kindFilter.value = nextFilter
-      if (previous.choice === null && selectionMask.value) draftSelections.set(previous.id, selectionMask.value)
-      else draftSelections.delete(previous.id)
-      selectionMask.value = draftSelections.get(card.value.id) ?? 0
-      if (questionPanel.value) questionPanel.value.scrollTop = 0
-    }
-    if (action.type === 'finish') finalStats.value = previousProgress
     if (!card.value) message.value = action.type === 'finish' ? '本轮练习已完成' :
       mode === 'wrong' ? '暂无错题' : mode === 'favorites' ? '还没有收藏题目' : '题库不存在或已被删除'
   } catch {
@@ -206,7 +201,7 @@ onMounted(() => {
         {{progress.pending === null ? '完成练习' : card.choice !== null && (kindFilter ? progress.pending <= card.position : progress.pending !== card.position + 1) ? '继续未答' : '下一题'}}<ArrowRight/>
       </button>
     </footer>
-    <AnswerSheet v-if="sheetStates" :card="card" :states="sheetStates" :selected-kind="kindFilter?.kind ?? ''" @close="closeAnswerSheet" />
+    <AnswerSheet v-if="sheetStates" :card="card" :states="sheetStates" :selected-kind="kindFilter?.name ?? ''" @close="closeAnswerSheet" />
   </template>
   <main v-else class="empty">
     <img :src="finalStats ? '/correct.svg' : '/focus.svg'" alt="">

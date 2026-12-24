@@ -165,12 +165,15 @@ pub fn recognize_text(content: &str) -> Limit<Vec<Entry>> {
         }
         let num = number(line);
         if let Some((id, rest)) = num {
-            // Require a numbered sequence; a lone incomplete question still needs review.
+            // Don't start a note list on the expected question number, even if its answer is missing.
             if b.note && b.answered && no_keys && typed(rest).is_none()
                 && !rest.contains(['？','?']) && inline(rest).is_none() && markers(rest).is_empty() {
                 let mut next = lines[i+1..].iter().copied().filter(|s| !s.is_empty()).peekable();
-                let sequence = b.list_item.is_some_and(|prev| id == prev + 1)
-                    || next.peek().and_then(|s| number(s)).is_some_and(|(n, _)| n == id + 1);
+                let sequence = match b.list_item {
+                    Some(prev) => id == prev + 1,
+                    None => b.id.is_none_or(|question| id != question + 1)
+                        && next.peek().and_then(|s| number(s)).is_some_and(|(n, _)| n == id + 1),
+                };
                 if sequence && !next.take_while(|s| number(s).is_none() && heading(s).is_none())
                     .any(|s| note_answer(s, true).is_some() || !markers(s).is_empty()) {
                     b.list_item = Some(id);

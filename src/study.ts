@@ -1,27 +1,31 @@
 import { questionKinds, type Kind } from './question'
 
-// Navigation uses original round positions; only the progress counter is relative.
-export function kindProgress(states: Uint8Array, kind: Kind, currentPosition: number) {
-  const kindIndex = questionKinds.indexOf(kind)
-  let total = 0, answered = 0, correct = 0, position = 0
-  let firstPosition = 0, previous = 0, pending = 0, firstUnanswered = 0
+export function groupQuestions(states: Uint8Array) {
+  const groups = questionKinds.map(name => ({ name, states, items: [] as number[], correct: 0, answered: 0 }))
   for (let i = 0; i < states.length; i++) {
-    if (states[i] >> 2 !== kindIndex) continue
-    const roundPosition = i + 1
-    firstPosition ||= roundPosition
-    total++
-    if (roundPosition < currentPosition) previous = roundPosition
-    if (roundPosition === currentPosition) position = total
-    const status = states[i] & 3
-    if (status) {
-      answered++
-      if (status === 1) correct++
-    } else {
-      firstUnanswered ||= roundPosition
-      if (roundPosition >= currentPosition) pending ||= roundPosition
-    }
+    const group = groups[states[i] >> 2]
+    group.items.push(i + 1)
+    if (states[i] & 3) group.answered++
+    if ((states[i] & 3) === 1) group.correct++
   }
-  return { total, position, answered, correct, previous, pending: pending || firstUnanswered || null, start: firstUnanswered || firstPosition }
+  return groups.filter(group => group.items.length)
+}
+export type Group = ReturnType<typeof groupQuestions>[number]
+
+export function recordAnswer(group: Group, position: number, correct: boolean) {
+  group.states[position - 1] |= correct ? 1 : 2
+  group.answered++
+  if (correct) group.correct++
+}
+
+// Navigation uses original round positions; only the progress counter is relative.
+export function kindProgress(group: Group, current: number) {
+  const { items, answered, correct, name, states } = group
+  const index = items.indexOf(current)
+  const unanswered = questionKinds.indexOf(name) << 2
+  const pending = answered === items.length ? null :
+    states.indexOf(unanswered, current - 1) + 1 || states.indexOf(unanswered) + 1
+  return { total:items.length, position:index + 1, answered, correct, previous:items[index - 1] ?? 0, pending }
 }
 
 export const modes = {

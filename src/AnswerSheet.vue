@@ -1,27 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppDialog from './AppDialog.vue'
-import { questionKinds, type Kind } from './question'
+import type { Kind } from './question'
 import { scale } from './appState'
-import type { Card } from './study'
+import { groupQuestions, type Group, type Card } from './study'
 
 const props = defineProps<{ card: Card, states: Uint8Array, selectedKind: Kind | '' }>()
-defineEmits<{ close: [kind: Kind | '', position?: number] }>()
+defineEmits<{ close: [group: Group | undefined, position?: number] }>()
 const kind = ref(props.selectedKind)
 const statusFilter = ref('全部')
 const statuses = ['未答', '答对', '答错']
 const status = (number: number) => statuses[props.states[number - 1] & 3]
-const sections = computed(() => {
-  const groups = questionKinds.map(name => ({ name, items: [] as number[], correct: 0, answered: 0 }))
-  const states = props.states
-  for (let i = 0; i < states.length; i++) {
-    const group = groups[states[i] >> 2]
-    group.items.push(i + 1)
-    if (states[i] & 3) group.answered++
-    if ((states[i] & 3) === 1) group.correct++
-  }
-  return groups.filter(group => group.items.length)
-})
+const sections = computed(() => groupQuestions(props.states))
+const selected = computed(() => sections.value.find(group => group.name === kind.value))
 const grouped = computed(() => !kind.value && sections.value.length > 1)
 const stats = computed(() => {
   let total = 0, correct = 0, answered = 0
@@ -105,7 +96,7 @@ onUnmounted(() => window.removeEventListener('resize', resize))
 </script>
 
 <template>
-  <AppDialog class="answer-sheet" heading="答题卡" dismiss-on-backdrop @close="$emit('close', kind)">
+  <AppDialog class="answer-sheet" heading="答题卡" dismiss-on-backdrop @close="$emit('close', selected)">
     <template #actions>
       <section v-if="sections.length > 1" class="kinds" aria-label="筛选题型">
         <button aria-label="全部题型" :aria-pressed="!kind" @click="kind = ''">全部</button>
@@ -138,7 +129,7 @@ onUnmounted(() => window.removeEventListener('resize', resize))
           <button v-for="number in group.buttons" :key="number" :data-status="status(number)" :class="{ long: number >= 10000 }"
             :aria-label="'第' + number + '题，' + group.name + '，' + status(number)"
             :aria-current="number === card.position ? 'step' : undefined"
-            @click="$emit('close', kind, number)">{{ number }}</button>
+            @click="$emit('close', selected, number)">{{ number }}</button>
         </section>
       </section>
       <p v-if="!visible.length" role="status">

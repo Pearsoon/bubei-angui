@@ -48,17 +48,9 @@ jobs:
           workspaces: src-tauri
       - if: matrix.platform == 'windows'
         run: npm run win
-      - name: Test Tauri command adapter
+      - name: Test Tauri adapter and offline core
         if: matrix.platform == 'windows'
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --release --locked
-      - name: Test and benchmark standalone offline core
-        if: matrix.platform == 'windows'
-        working-directory: src-tauri
-        run: |
-          cargo test -p bubei-core --lib --release --locked -- --include-ignored --nocapture | Tee-Object -Variable results
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $metrics = $results -match '^BENCH '
-          if (!$metrics) { throw 'Missing benchmark results' }
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib --release --locked
       - if: matrix.platform == 'android'
         uses: actions/setup-java@v5
         with:

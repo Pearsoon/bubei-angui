@@ -78,8 +78,7 @@ impl Review {
     pub fn edit(&mut self, index: usize, mut draft: Draft) -> Result<(), String> {
         let old = self.entries.get_mut(index).ok_or("该题目已失效")?;
         draft.source.clone_from(&old.draft.source);
-        draft.image.clone_from(&old.draft.image);
-        let next = check_draft(draft);
+        let mut next = check_draft(draft);
         if next.key.is_none() { return Err(next.issue); }
         // Only valid edits reach here. Keep filtered pages in source order.
         if old.key.is_some() {
@@ -95,6 +94,7 @@ impl Review {
                 Err(pos) => self.warnings.insert(pos, index),
             }
         }
+        next.draft.image = old.draft.image.take();
         *old = next;
         Ok(())
     }

@@ -181,6 +181,7 @@ impl Source {
             let table = self.tables.get(sheet as usize).ok_or(INVALID)?;
             recognition::recognize_table(&table.name, &table.rows, row, columns)?
         };
+        if entries.is_empty() { return Err("没有读到题目文字，扫描件请先转成文字"); }
         // Resolve picture references only after splitting questions, never parse image bytes as text.
         if self.images.is_empty() { return Ok(entries); }
         let mut remaining = IMAGE_LIMIT;
@@ -521,6 +522,8 @@ mod tests {
             assert_eq!(s.recognize(-1,-1,&[]).unwrap()[0].key, Some(0));
         }
         assert!(read("a.XLSX", &b"invalid"[..]).is_err());
+        let Opened::Ready(s) = read("a.txt", "单选题".as_bytes()).unwrap() else { panic!() };
+        assert_eq!(s.initial().err(), Some("没有读到题目文字，扫描件请先转成文字"));
     }
 
     #[test]
@@ -536,6 +539,7 @@ mod tests {
         assert_eq!(entries[0].draft.stem, "示意图");
         assert!(entries[1..].iter().all(|e| e.key.is_none()));
         let mut review = Review::new(entries);
+        assert!(review.edit(0, recognition::Draft::default()).is_err());
         review.edit(0, recognition::Draft { stem:"修改后".into(), answer:"对".into(), ..Default::default() }).unwrap();
         let mut db = Store::open(":memory:").unwrap();
         review.save(&mut db, "图示", true).unwrap();

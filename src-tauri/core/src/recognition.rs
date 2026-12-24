@@ -169,6 +169,9 @@ mod tests {
         assert_eq!((rows[0].key, rows[1].key), (Some(1), Some(0)));
         assert_eq!(rows[0].draft.explanation, "原因：\n1. 一\n2. 二");
         assert_eq!(rows[1].draft.stem, "乙");
+        let rows = recognize_text("1.甲\n答案：对\n解析：说明\n2.缺答案\n3.丙\n答案：错").unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[1].key.is_none());
         let notes = recognize_text("1.【判断】甲\n【答案】正确\n【解析】说明\n参考答案是：错误。\n2.乙\n答案：对\n解析：说明\n标准答案：错").unwrap();
         assert_eq!(notes[0].key, Some(0));
         assert!(notes[0].draft.explanation.ends_with("错误。"));

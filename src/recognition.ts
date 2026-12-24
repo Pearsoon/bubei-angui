@@ -43,6 +43,10 @@ export async function recognize(revision:number, sheet:number, row:number, mappi
 }
 
 export async function changePage(revision:number, filter:Filter, page:number, edit?:[number,Draft]) {
+  if (edit) {
+    const [index,{image,...fields}]=edit
+    edit=[index,fields]
+  }
   const result=await invoke<Reply|string>('preview_page',{revision,filter,page,edit})
   if (typeof result==='string') throw Error(result)
   return review(result)
