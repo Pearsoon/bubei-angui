@@ -1,0 +1,36 @@
+[workspace]
+members = ["core"]
+resolver = "2"
+
+[package]
+name = "bubei-angui"
+version = "0.3.1"
+edition = "2021"
+default-run = "bubei-angui"
+
+[lib]
+name = "bubei_angui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+bubei-core = { path = "core" }
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "common-controls-v6"] }
+serde = { version = "1", features = ["derive"] }
+# Keep error diagnostics but omit unused dependency logging in release builds.
+log = { version = "0.4", features = ["release_max_level_error"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = "z"
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"

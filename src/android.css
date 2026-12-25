@@ -1,0 +1,22 @@
+:root { --edge: 1.5rem; --top: env(safe-area-inset-top); --bottom: env(safe-area-inset-bottom); touch-action: pan-x pan-y }
+#app { padding-top: var(--top) }
+.home {
+  --space: clamp(.45rem, calc(6vh - 2rem), 1.45rem);
+  padding-bottom:var(--space);
+  overscroll-behavior:contain;
+}
+.home .brand { height:clamp(3rem, 9vh, 4.65rem) }
+@media (max-width: 379px) {
+  :root { --edge: 1.1rem }
+}
+@media (max-width: 345px) {
+  :root { font-size: 14px }
+}
+@media (max-height: 625px) {
+  .home .welcome img { width:6rem }
+  .home .daily h2 { font-size:.88rem; margin-bottom:.25rem }
+  .home .brand { height:2.75rem }
+  .home .numbers div { gap:0 }
+  .home .primary { height:2.9rem }
+  .home .shortcuts a { gap:.2rem }
+}
