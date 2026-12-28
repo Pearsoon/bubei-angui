@@ -9,7 +9,7 @@ import AnswerSheet from './AnswerSheet.vue'
 import StudyStats from './StudyStats.vue'
 import { answerLetters, choiceOrder, includesChoice, labels } from './question'
 import { autoNext, autoNextDelay, error, shuffleChoices } from './appState'
-import { groupQuestions, kindProgress, recordAnswer, modes, type Action, type Card, type Group, type Mode } from './study'
+import { groupQuestions, kindProgress, positionIndex, recordAnswer, modes, type Action, type Card, type Group, type Mode } from './study'
 
 const { params } = useRoute()
 const router = useRouter()
@@ -42,14 +42,23 @@ const draftSelections = reactive(new Map<number, number>())
 const selectionMask = computed(() => card.value ? draftSelections.get(card.value.id) ?? 0 : 0)
 const sections = shallowRef<Group[]>()
 const kindFilter = shallowRef<Group | null>(null)
+const practiceBookmark = ref<number | null>(null)
+const resumePractice = computed(() => {
+  const position = practiceBookmark.value
+  if (reading.value || !position || !card.value || position >= card.value.position) return
+  if (kindFilter.value && positionIndex(kindFilter.value.items, position) < 0) return
+  return position
+})
 const progress = computed(() => {
   const currentCard = card.value
   if (!currentCard) return
   const scope = kindFilter.value
-  return scope ? kindProgress(scope, currentCard.position, reading.value) : {
+  if (scope) return kindProgress(scope, currentCard.position, reading.value)
+  const next = currentCard.position < currentCard.total ? currentCard.position + 1 : null
+  return {
     position: currentCard.position, previous: currentCard.position - 1, total: currentCard.total,
     correct: currentCard.correct, answered: currentCard.answered,
-    pending: reading.value ? (currentCard.position < currentCard.total ? currentCard.position + 1 : null) : currentCard.pending,
+    next, pending: reading.value ? next : currentCard.pending,
   }
 })
 const favoriteWrite = shallowRef<Promise<void>>()
@@ -73,32 +82,60 @@ function choose(index:number) {
   else send({type:'answer',id:card.value.id,choice:index})
 }
 const questionPanel = ref<HTMLElement>()
-let swipeStart: Touch | undefined
-function startSwipe(event: TouchEvent) {
-  swipeStart = !busy.value && event.touches.length === 1 ? event.touches[0] : undefined
+function step(direction: 'previous' | 'next') {
+  const position = progress.value?.[direction]
+  if (position && !busy.value && !sections.value && !modeMenu.value && !finalStats.value) jump(position)
 }
+const swipeThreshold = 48
+let swipeStart: PointerEvent | undefined
+let dragged = false
+function startSwipe(event: PointerEvent) {
+  dragged = false
+  swipeStart = undefined
+  if (busy.value || !event.isPrimary || event.button !== 0) return
+  if (event.pointerType !== 'touch' && !(import.meta.env.DESKTOP && event.pointerType === 'mouse')) return
+  swipeStart = event
+  if (event.target instanceof Element) event.target.setPointerCapture(event.pointerId)
+}
+// Prevent a horizontal fling from swallowing the next tap.
 function moveSwipe(event: TouchEvent) {
+  if (!swipeStart || event.touches.length !== 1 || !event.cancelable) return
   const point = event.touches[0]
-  if (!swipeStart || event.touches.length !== 1) return
   const dx = Math.abs(point.clientX - swipeStart.clientX)
-  const dy = Math.abs(point.clientY - swipeStart.clientY)
-  if (dy > 10 && dy > dx) swipeStart = undefined
-  else if (dx > 10 && dx > dy && event.cancelable) event.preventDefault()
+  if (dx > 10 && dx > Math.abs(point.clientY - swipeStart.clientY)) event.preventDefault()
 }
-function endSwipe(event: TouchEvent) {
+function endSwipe(event: PointerEvent) {
   const start = swipeStart
   swipeStart = undefined
-  const end = event.changedTouches[0]
-  const current = progress.value
-  if (!start || event.touches.length || end.identifier !== start.identifier || !current || busy.value || sections.value || modeMenu.value) return
-  const dx = end.clientX - start.clientX
-  if (Math.abs(dx) < 48 || Math.abs(dx) < 2 * Math.abs(end.clientY - start.clientY)) return
-  if (event.cancelable) event.preventDefault()
-  // Swipe through adjacent questions, even when the next unanswered one is elsewhere.
-  if (dx > 0) {
-    if (current.previous) jump(current.previous)
-  } else if (current.position < current.total) {
-    jump(kindFilter.value ? kindFilter.value.items[current.position] : current.position + 1)
+  if (!start || start.pointerId !== event.pointerId) return
+  const dx = event.clientX - start.clientX
+  const dy = event.clientY - start.clientY
+  dragged = Math.hypot(dx, dy) > 10
+  if (Math.abs(dx) >= swipeThreshold && Math.abs(dx) >= 2 * Math.abs(dy)) step(dx < 0 ? 'next' : 'previous')
+}
+function preventDragClick(event: MouseEvent) {
+  if (dragged && event.detail) event.stopPropagation()
+}
+const desktopInput = import.meta.env.DESKTOP ? setupDesktopInput() : {}
+function setupDesktopInput() {
+  function keydown(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.repeat || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') step(e.key === 'ArrowLeft' ? 'previous' : 'next')
+  }
+  onMounted(() => window.addEventListener('keydown', keydown))
+  onUnmounted(() => window.removeEventListener('keydown', keydown))
+  let lastWheel = -Infinity, distance = 0
+  return {
+    onWheel(e: WheelEvent) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || Math.abs(e.deltaX) <= 2 * Math.abs(e.deltaY)) return
+      e.preventDefault()
+      // Consume the momentum tail of one horizontal gesture.
+      if (e.timeStamp - lastWheel > 180) distance = 0
+      lastWheel = e.timeStamp
+      if (Math.abs(distance) >= swipeThreshold) return
+      distance += e.deltaX
+      if (Math.abs(distance) >= swipeThreshold) step(distance > 0 ? 'next' : 'previous')
+    },
   }
 }
 let autoNextTimer: number | undefined
@@ -179,6 +216,7 @@ async function submitAnswer(action: Extract<Action, {type:'answer'}>, group: Gro
   if (group) recordAnswer(group, previous.position, correct)
   card.value = { ...previous, ...result }
   draftSelections.delete(action.id)
+  practiceBookmark.value = null
   const pending = progress.value?.pending
   if (correct && autoNext.value && !document.hidden && questionPanel.value && pending && pending > result.position) {
     autoNextTimer = window.setTimeout(advance, autoNextDelay.value * 1000)
@@ -195,6 +233,7 @@ async function perform(action: Action, nextFilter: Group | null) {
     } else {
       const next = await invoke<Card | null>('practice', { bank, mode, action })
       if (action.type === 'finish') finalStats.value = progress.value
+      if (next && !reading.value) practiceBookmark.value = action.type === 'read' ? progress.value?.pending ?? null : null
       card.value = next
       if ((action.type === 'jump' || action.type === 'read') && next) {
         practiceId.value = action.type === 'read' ? action.id : undefined
@@ -239,8 +278,8 @@ onMounted(() => {
       </div>
       <progress :value="reading ? progress.position : progress.answered" :max="progress.total" :aria-label="reading ? '背题位置' : '本轮已答'" />
     </div>
-    <main ref="questionPanel" class="question" @touchstart.passive="startSwipe"
-      @touchmove="moveSwipe" @touchend="endSwipe" @touchcancel="swipeStart = undefined">
+    <main ref="questionPanel" class="question" v-bind="desktopInput" @pointerdown="startSwipe"
+      @touchmove="moveSwipe" @pointerup="endSwipe" @pointercancel="swipeStart = undefined" @click.capture="preventDragClick">
       <button v-if="reading && card.resume && !kindFilter" class="textlink resume-reading"
         :aria-disabled="busy" @click="jump(card.resume)">续背第 {{card.resume}} 题<ArrowRight/></button>
       <h1>{{card.stem}}</h1>
@@ -266,7 +305,7 @@ onMounted(() => {
     </main>
     <footer>
       <button v-if="progress.total > 1" :disabled="!progress.previous" :aria-disabled="busy || !progress.previous"
-        @click="jump(progress.previous)"><ChevronLeft/>上一题</button>
+        @click="resumePractice ? jump(resumePractice) : step('previous')"><ChevronLeft/>{{resumePractice ? '继续作答' : '上一题'}}</button>
       <button v-if="!reading && isMultiChoice && card.choice === null" class="primary" :disabled="!selectionMask" :aria-busy="busy"
         @click="send({type:'answer',id:card.id,choice:selectionMask})">提交答案</button>
       <button v-else class="primary" :disabled="!reading && card.choice === null" :aria-busy="busy" @click="advance">
@@ -274,7 +313,7 @@ onMounted(() => {
           card.choice !== null && (kindFilter ? progress.pending <= card.position : progress.pending !== card.position + 1) ? '继续未答' : '下一题'}}<ArrowRight/>
       </button>
     </footer>
-    <AnswerSheet v-if="sections" :card="card" :reading="reading" :sections="sections" :selected-kind="kindFilter?.name ?? ''" @close="closeAnswerSheet" />
+    <AnswerSheet v-if="sections" :card="card" :sections="sections" :selected-kind="kindFilter?.name ?? ''" @close="closeAnswerSheet" />
   </template>
   <main v-else class="empty">
     <img :src="finalStats ? '/correct.svg' : '/focus.svg'" alt="">

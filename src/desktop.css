@@ -1,4 +1,6 @@
 :root { --edge: 1rem }
+.question { user-select:none; overscroll-behavior-x:none }
+.question img { -webkit-user-drag:none }
 @media (hover:hover) {
   .option:enabled:hover { border-color: var(--blue); background: #f6f8ff }
   .shortcuts a:hover,.bankname:hover,.sheet a.row:hover,nav a:hover { color: var(--blue) }

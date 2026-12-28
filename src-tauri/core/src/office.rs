@@ -138,13 +138,9 @@ impl Source {
             tables: self.tables.iter().map(|table| Sheet {
                 name: &table.name, header: table.mapping(None),
                 starts: table.rows.iter().take(51).map(|row| {
-                    let mut label = String::new();
-                    for cell in row.iter().filter(|s| !s.is_empty()) {
-                        if !label.is_empty() { label.push(' '); }
-                        label.extend(cell.chars().take(32 - label.chars().count()));
-                        if label.chars().count() == 32 { break; }
-                    }
-                    label
+                    row.iter().filter(|s| !s.is_empty()).enumerate()
+                        .flat_map(|(i, cell)| (i > 0).then_some(' ').into_iter().chain(cell.chars()))
+                        .take(32).collect()
                 }).collect(),
             }).collect(),
         }
@@ -572,6 +568,7 @@ mod tests {
         let source = Source::pasted(format!("题干\t答案\n{stem}\t对")).unwrap();
         let (view, entries) = source.initial().unwrap();
         assert_eq!(view.tables[0].header.samples[0][0].chars().count(), 80);
+        assert_eq!(view.tables[0].starts[1], stem.chars().take(32).collect::<String>());
         assert_eq!(entries.unwrap()[0].draft.stem, stem);
     }
 
@@ -580,6 +577,7 @@ mod tests {
         let source = Source::pasted("题目\t空列\t选项\t答案\n甲\t\tA.甲 B.乙\tB".into()).unwrap();
         let (view, entries) = source.initial().unwrap();
         let samples = &view.tables[0].header.samples;
+        assert_eq!(view.tables[0].starts[1], "甲 A.甲 B.乙 B");
         assert_eq!(samples[0], ["甲"]);
         assert!(samples[1].is_empty());
         assert_eq!(samples[3], ["B"]);

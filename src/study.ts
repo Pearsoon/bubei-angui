@@ -38,9 +38,10 @@ export function kindProgress(group: Group, current: number, reading = false) {
   const { items, answered, correct, name, states } = group
   const index = positionIndex(items, current)
   const unanswered = questionKinds.indexOf(name) << 2
-  const pending = reading ? items[index + 1] ?? null : answered === items.length ? null :
+  const next = items[index + 1] ?? null
+  const pending = reading ? next : answered === items.length ? null :
     states.indexOf(unanswered, current - 1) + 1 || states.indexOf(unanswered) + 1
-  return { total:items.length, position:index + 1, answered, correct, previous:items[index - 1] ?? 0, pending }
+  return { total:items.length, position:index + 1, answered, correct, previous:items[index - 1] ?? 0, next, pending }
 }
 
 export function accuracy(correct: number, answered: number) {

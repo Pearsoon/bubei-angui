@@ -42,10 +42,12 @@ function listPrefix(bytes?:Uint8Array) {
   // Some editors use independent lists for questions and their choices.
   const activeLetters=new Set<{next:number,start:number}>()
   return (p:Element,text:string)=>{
+    if (!lists.size || !text) return text
     const id=value(p,'numId')
+    if (!id) return text
     const level=Number(value(p,'ilvl'))
     const list=lists.get(id+':'+level)
-    if (!list || !text || !Number.isInteger(level) || level<0 || level>8) return text
+    if (!list || !Number.isInteger(level) || level<0 || level>8) return text
     for (let i=level+1;i<=8;i++) {
       const child=lists.get(id+':'+i)
       if (child) child.next=child.start

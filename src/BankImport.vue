@@ -31,8 +31,9 @@ const header = shallowRef<Header>()
 const headerIndex = computed(()=>header.value?.row ?? -1)
 const columns = ref<string[]>([])
 const showColumns = ref(false)
+const hasData = computed(()=>header.value?.samples.some(values=>values.length))
 const populated = computed(()=>header.value ? dataColumns(header.value) : [])
-const mappingError = computed(()=>populated.value.length ? columnProblem(columns.value) : '没有读到数据，请检查起始行或工作表')
+const mappingError = computed(()=>hasData.value ? columnProblem(columns.value) : '没有读到数据，请检查起始行或工作表')
 const content = ref<HTMLElement>()
 let appliedMapping: { header:Header, columns:string[], manual:boolean } | undefined
 let hasEdits = false
@@ -292,8 +293,8 @@ async function save() {
         </label>
       </div>
       <template v-else-if="table && !review">
-        <p v-if="mappingError" class="problem" role="alert">{{populated.length ? '未能自动识别表格，请按内容示例选择各列。' : '这张工作表没有题目数据。'}}</p>
-        <button v-if="populated.length || headerIndex>=0" class="textlink" @click="setMappingStep(true)">手动选择列</button>
+        <p v-if="mappingError" class="problem" role="alert">{{hasData ? '未能自动识别表格，请按内容示例选择各列。' : '这张工作表没有题目数据。'}}</p>
+        <button v-if="hasData || headerIndex>=0" class="textlink" @click="setMappingStep(true)">手动选择列</button>
       </template>
       <template v-else-if="review">
         <label class="bank-input">题库名称<input v-model="title" @input="titleEdited=true" maxlength="60" placeholder="请输入题库名称" :disabled="busy"></label>

@@ -35,7 +35,7 @@ test('按题型跳过其他题型，回到漏题，独立完成并统计', () =>
   recordAnswer(group, 2, true)
   assert.deepEqual(group, groupQuestions(states)[1])
   assert.deepEqual(multi(2), {
-    total:3, position:1, answered:3, correct:2, previous:0, pending:null
+    total:3, position:1, answered:3, correct:2, previous:0, next:4, pending:null
   })
   assert.equal(kindProgress(judgment, 3).pending, 3)
 })
@@ -47,6 +47,7 @@ test('背题按同题型顺序浏览，包含已答题，末题不回绕', () =>
   assert.equal(kindProgress(group, 6, true).pending, null)
   assert.equal(kindProgress(group, 6, true).previous, 4)
   assert.equal(kindProgress(group, 6).pending, 2)
+  assert.equal(kindProgress(group, 6).next, null)
 })
 
 test('稀疏题号和筛选后缺失的当前位置，非法状态拒绝显示', () => {

@@ -29,10 +29,11 @@ function columnLetter(index:number) {
 
 // Keep original indices: a sparse header or an empty column must not shift answers.
 export function dataColumns(header:Header) {
-  return header.samples.flatMap((values,index)=>values.length ? [{
-    index,letter:columnLetter(index),heading:header.headings[index] || '',
-    values,
-  }] : [])
+  const columns=[]
+  for (const [index,values] of header.samples.entries()) {
+    if (values.length) columns.push({index,letter:columnLetter(index),heading:header.headings[index] || '',values})
+  }
+  return columns
 }
 
 export function fieldName(field:string) {
