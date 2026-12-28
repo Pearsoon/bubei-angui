@@ -73,9 +73,38 @@ function choose(index:number) {
   else send({type:'answer',id:card.value.id,choice:index})
 }
 const questionPanel = ref<HTMLElement>()
+let swipeStart: Touch | undefined
+function startSwipe(event: TouchEvent) {
+  swipeStart = !busy.value && event.touches.length === 1 ? event.touches[0] : undefined
+}
+function moveSwipe(event: TouchEvent) {
+  const point = event.touches[0]
+  if (!swipeStart || event.touches.length !== 1) return
+  const dx = Math.abs(point.clientX - swipeStart.clientX)
+  const dy = Math.abs(point.clientY - swipeStart.clientY)
+  if (dy > 10 && dy > dx) swipeStart = undefined
+  else if (dx > 10 && dx > dy && event.cancelable) event.preventDefault()
+}
+function endSwipe(event: TouchEvent) {
+  const start = swipeStart
+  swipeStart = undefined
+  const end = event.changedTouches[0]
+  const current = progress.value
+  if (!start || event.touches.length || end.identifier !== start.identifier || !current || busy.value || sections.value || modeMenu.value) return
+  const dx = end.clientX - start.clientX
+  if (Math.abs(dx) < 48 || Math.abs(dx) < 2 * Math.abs(end.clientY - start.clientY)) return
+  if (event.cancelable) event.preventDefault()
+  // Swipe through adjacent questions, even when the next unanswered one is elsewhere.
+  if (dx > 0) {
+    if (current.previous) jump(current.previous)
+  } else if (current.position < current.total) {
+    jump(kindFilter.value ? kindFilter.value.items[current.position] : current.position + 1)
+  }
+}
 let autoNextTimer: number | undefined
 let pendingAction: Promise<void> | undefined
 function stopAutoNext() {
+  swipeStart = undefined
   clearTimeout(autoNextTimer)
 }
 onBeforeRouteLeave(async () => {
@@ -210,7 +239,8 @@ onMounted(() => {
       </div>
       <progress :value="reading ? progress.position : progress.answered" :max="progress.total" :aria-label="reading ? '背题位置' : '本轮已答'" />
     </div>
-    <main ref="questionPanel" class="question">
+    <main ref="questionPanel" class="question" @touchstart.passive="startSwipe"
+      @touchmove="moveSwipe" @touchend="endSwipe" @touchcancel="swipeStart = undefined">
       <button v-if="reading && card.resume && !kindFilter" class="textlink resume-reading"
         :aria-disabled="busy" @click="jump(card.resume)">续背第 {{card.resume}} 题<ArrowRight/></button>
       <h1>{{card.stem}}</h1>

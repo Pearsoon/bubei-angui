@@ -134,6 +134,7 @@ dialog.panel.mode-menu::backdrop { background:transparent }
 }
 .question-meta .textlink { margin-left:auto }
 .question-meta small { justify-self:start; color: var(--blue); font-weight: 600; padding: .3rem .65rem; background: #edf1ff; border-radius: .3rem }
+.question { touch-action: pan-y }
 .question h1 { font-size: 1.25rem; line-height: 1.68; margin: 1rem 0 1.35rem; overflow-wrap: anywhere }
 .option {
   display:grid; grid-template-columns:1.9rem minmax(0,1fr) 1.25rem;
