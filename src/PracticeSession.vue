@@ -9,7 +9,7 @@ import AnswerSheet from './AnswerSheet.vue'
 import StudyStats from './StudyStats.vue'
 import { answerLetters, choiceOrder, includesChoice, labels } from './question'
 import { autoNext, autoNextDelay, error, shuffleChoices } from './appState'
-import { groupQuestions, kindProgress, positionIndex, recordAnswer, modes, type Action, type Card, type Group, type Mode } from './study'
+import { groupQuestions, nextUnanswered, studyProgress, recordAnswer, modes, type Action, type Card, type Group, type Mode } from './study'
 
 const { params } = useRoute()
 const router = useRouter()
@@ -42,25 +42,7 @@ const draftSelections = reactive(new Map<number, number>())
 const selectionMask = computed(() => card.value ? draftSelections.get(card.value.id) ?? 0 : 0)
 const sections = shallowRef<Group[]>()
 const kindFilter = shallowRef<Group | null>(null)
-const practiceBookmark = ref<number | null>(null)
-const resumePractice = computed(() => {
-  const position = practiceBookmark.value
-  if (reading.value || !position || !card.value || position >= card.value.position) return
-  if (kindFilter.value && positionIndex(kindFilter.value.items, position) < 0) return
-  return position
-})
-const progress = computed(() => {
-  const currentCard = card.value
-  if (!currentCard) return
-  const scope = kindFilter.value
-  if (scope) return kindProgress(scope, currentCard.position, reading.value)
-  const next = currentCard.position < currentCard.total ? currentCard.position + 1 : null
-  return {
-    position: currentCard.position, previous: currentCard.position - 1, total: currentCard.total,
-    correct: currentCard.correct, answered: currentCard.answered,
-    next, pending: reading.value ? next : currentCard.pending,
-  }
-})
+const progress = computed(() => card.value && studyProgress(card.value, kindFilter.value, reading.value))
 const favoriteWrite = shallowRef<Promise<void>>()
 function toggleFavorite() {
   const current = card.value
@@ -169,7 +151,7 @@ async function openAnswerSheet() {
 function closeAnswerSheet(group: Group | undefined, position?: number) {
   if (!sections.value || !card.value) return
   sections.value = undefined
-  if (group && card.value.kind !== group.name) position ??= reading.value ? group.items[0] : kindProgress(group, 1).pending ?? group.items[0]
+  if (group && card.value.kind !== group.name) position ??= reading.value ? group.items[0] : nextUnanswered(group) ?? group.items[0]
   if (!position || position === card.value.position) kindFilter.value = group ?? null
   else jump(position, group ?? null)
 }
@@ -216,7 +198,6 @@ async function submitAnswer(action: Extract<Action, {type:'answer'}>, group: Gro
   if (group) recordAnswer(group, previous.position, correct)
   card.value = { ...previous, ...result }
   draftSelections.delete(action.id)
-  practiceBookmark.value = null
   const pending = progress.value?.pending
   if (correct && autoNext.value && !document.hidden && questionPanel.value && pending && pending > result.position) {
     autoNextTimer = window.setTimeout(advance, autoNextDelay.value * 1000)
@@ -232,8 +213,7 @@ async function perform(action: Action, nextFilter: Group | null) {
       await submitAnswer(action, nextFilter)
     } else {
       const next = await invoke<Card | null>('practice', { bank, mode, action })
-      if (action.type === 'finish') finalStats.value = progress.value
-      if (next && !reading.value) practiceBookmark.value = action.type === 'read' ? progress.value?.pending ?? null : null
+      if (action.type === 'finish' && progress.value) finalStats.value = progress.value
       card.value = next
       if ((action.type === 'jump' || action.type === 'read') && next) {
         practiceId.value = action.type === 'read' ? action.id : undefined
@@ -305,12 +285,12 @@ onMounted(() => {
     </main>
     <footer>
       <button v-if="progress.total > 1" :disabled="!progress.previous" :aria-disabled="busy || !progress.previous"
-        @click="resumePractice ? jump(resumePractice) : step('previous')"><ChevronLeft/>{{resumePractice ? '继续作答' : '上一题'}}</button>
+        @click="step('previous')"><ChevronLeft/>上一题</button>
       <button v-if="!reading && isMultiChoice && card.choice === null" class="primary" :disabled="!selectionMask" :aria-busy="busy"
         @click="send({type:'answer',id:card.id,choice:selectionMask})">提交答案</button>
       <button v-else class="primary" :disabled="!reading && card.choice === null" :aria-busy="busy" @click="advance">
         {{progress.pending === null ? (reading ? '结束背题' : '完成练习') :
-          card.choice !== null && (kindFilter ? progress.pending <= card.position : progress.pending !== card.position + 1) ? '继续未答' : '下一题'}}<ArrowRight/>
+          card.choice !== null && progress.pending !== progress.next ? '继续未答' : '下一题'}}<ArrowRight/>
       </button>
     </footer>
     <AnswerSheet v-if="sections" :card="card" :sections="sections" :selected-kind="kindFilter?.name ?? ''" @close="closeAnswerSheet" />

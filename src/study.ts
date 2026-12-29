@@ -33,15 +33,22 @@ export function positionIndex(items: number[], current: number) {
   return -1
 }
 
-// Navigation uses original round positions; only the progress counter is relative.
-export function kindProgress(group: Group, current: number, reading = false) {
-  const { items, answered, correct, name, states } = group
-  const index = positionIndex(items, current)
-  const unanswered = questionKinds.indexOf(name) << 2
-  const next = items[index + 1] ?? null
-  const pending = reading ? next : answered === items.length ? null :
-    states.indexOf(unanswered, current - 1) + 1 || states.indexOf(unanswered) + 1
-  return { total:items.length, position:index + 1, answered, correct, previous:items[index - 1] ?? 0, next, pending }
+export function nextUnanswered(group: Group, from = 1) {
+  if (group.answered === group.items.length) return null
+  const code = questionKinds.indexOf(group.name) << 2
+  return group.states.indexOf(code, from - 1) + 1 || group.states.indexOf(code) + 1
+}
+
+// Only the displayed position is relative to the filter. Jump targets use round positions.
+export function studyProgress(card: Card, group: Group | null, reading: boolean) {
+  const items = group?.items
+  const position = items ? positionIndex(items, card.position) + 1 : card.position
+  const total = items?.length ?? card.total
+  const previous = items ? items[position - 2] ?? 0 : position - 1
+  const next = items ? items[position] ?? null : position < total ? position + 1 : null
+  const pending = reading ? next : group ? nextUnanswered(group, card.position) : card.pending
+  const { answered, correct } = group ?? card
+  return { total, position, answered, correct, previous, next, pending }
 }
 
 export function accuracy(correct: number, answered: number) {

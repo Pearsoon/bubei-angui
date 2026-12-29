@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runnerImport } from 'vite'
 
-const { module: { accuracy, groupQuestions, positionIndex, kindProgress, recordAnswer } } = await runnerImport('./src/study.ts')
+const { module: { accuracy, groupQuestions, positionIndex, nextUnanswered, studyProgress, recordAnswer } } = await runnerImport('./src/study.ts')
 const { module: { choiceOrder, answerLetters } } = await runnerImport('./src/question.ts')
 
 test('正确率在半个百分点时向上取整，未答时不显示百分比', () => {
@@ -22,11 +22,23 @@ test('乱序后按原编号提交，单选和多选按显示顺序反馈', t => 
   assert.equal(answerLetters('多选题', mask), 'AB')
 })
 
+test('背题切回答题后上一题仍相邻，只有右侧按钮跟随待答位置', () => {
+  const card = { position:50, total:60, answered:9, correct:8, pending:10 }
+  for (const reading of [true, false]) {
+    const progress = studyProgress(card, null, reading)
+    assert.equal(progress.previous, 49)
+    assert.equal(progress.next, 51)
+    assert.equal(progress.pending, reading ? 51 : 10)
+  }
+  assert.equal(studyProgress({...card,position:1}, null, false).previous, 0)
+  assert.equal(studyProgress({...card,position:60}, null, true).pending, null)
+})
+
 test('按题型跳过其他题型，回到漏题，独立完成并统计', () => {
   const states = Uint8Array.of(0, 4, 8, 5, 0, 4)
   const [, group, judgment] = groupQuestions(states)
-  const multi = current => kindProgress(group, current)
-  assert.equal(multi(1).pending, 2)
+  const multi = position => studyProgress({position}, group, false)
+  assert.equal(nextUnanswered(group), 2)
   assert.equal(multi(2).previous, 0)
   assert.equal(multi(4).pending, 6)
   assert.equal(multi(6).previous, 4)
@@ -37,17 +49,20 @@ test('按题型跳过其他题型，回到漏题，独立完成并统计', () =>
   assert.deepEqual(multi(2), {
     total:3, position:1, answered:3, correct:2, previous:0, next:4, pending:null
   })
-  assert.equal(kindProgress(judgment, 3).pending, 3)
+  assert.equal(nextUnanswered(judgment), 3)
 })
 
 test('背题按同题型顺序浏览，包含已答题，末题不回绕', () => {
   const [, group] = groupQuestions(Uint8Array.of(0, 4, 8, 5, 0, 6))
-  assert.equal(kindProgress(group, 2, true).pending, 4)
-  assert.equal(kindProgress(group, 4, true).pending, 6)
-  assert.equal(kindProgress(group, 6, true).pending, null)
-  assert.equal(kindProgress(group, 6, true).previous, 4)
-  assert.equal(kindProgress(group, 6).pending, 2)
-  assert.equal(kindProgress(group, 6).next, null)
+  const read = position => studyProgress({position}, group, true)
+  assert.equal(read(2).pending, 4)
+  assert.equal(read(4).pending, 6)
+  assert.equal(read(6).pending, null)
+  assert.equal(read(6).previous, 4)
+  const practice = studyProgress({position:6}, group, false)
+  assert.equal(practice.previous, 4)
+  assert.equal(practice.pending, 2)
+  assert.equal(practice.next, null)
 })
 
 test('稀疏题号和筛选后缺失的当前位置，非法状态拒绝显示', () => {
